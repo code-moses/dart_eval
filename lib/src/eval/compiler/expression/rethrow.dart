@@ -6,6 +6,9 @@ import 'package:dart_eval/src/eval/runtime/runtime.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 
 Variable compileRethrowExpression(CompilerContext ctx, RethrowExpression e) {
-  ctx.pushOp(Throw.make(ctx.caughtExceptions.last.scopeFrameOffset), Throw.LEN);
+  ctx.pushOp(
+    Rethrow.make(ctx.caughtExceptions.last.scopeFrameOffset),
+    Rethrow.LEN,
+  );
   return Variable(-1, CoreTypes.never.ref(ctx), boxed: true);
 }

@@ -62,12 +62,22 @@ StatementInfo compileTryStatement(
     ctx.beginAllocScope();
     ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
     final v = Variable.alloc(ctx, CoreTypes.dynamic.ref(ctx), boxed: true);
+    Variable? stackTraceVar;
+    if (s.catchClauses.any((c) => c.stackTraceParameter != null)) {
+      ctx.pushOp(PushCaughtStackTrace.make(), PushCaughtStackTrace.LEN);
+      stackTraceVar = Variable.alloc(
+        ctx,
+        CoreTypes.stackTrace.ref(ctx),
+        boxed: true,
+      );
+    }
     ctx.caughtExceptions.add(v);
     catchInfo = _compileCatchClause(
       ctx,
       s.catchClauses,
       0,
       v,
+      stackTraceVar,
       expectedReturnType,
     );
     ctx.caughtExceptions.removeLast();
@@ -97,13 +107,22 @@ StatementInfo _compileCatchClause(
   List<CatchClause> clauses,
   int index,
   Variable exceptionVar,
+  Variable? stackTraceVar,
   AlwaysReturnType? expectedReturnType,
 ) {
   final catchClause = clauses[index];
   final exceptionType = catchClause.exceptionType;
 
+  void bindStackTrace() {
+    final stackTraceParameter = catchClause.stackTraceParameter;
+    if (stackTraceParameter != null) {
+      ctx.setLocal(stackTraceParameter.name.lexeme, stackTraceVar!);
+    }
+  }
+
   if (exceptionType == null) {
     ctx.setLocal(catchClause.exceptionParameter!.name.lexeme, exceptionVar);
+    bindStackTrace();
     return compileBlock(catchClause.body, expectedReturnType, ctx);
   }
   final slot = TypeRef.fromAnnotation(ctx, ctx.library, exceptionType);
@@ -128,6 +147,7 @@ StatementInfo _compileCatchClause(
           exceptionVar.copyWith(type: slot),
         );
       }
+      bindStackTrace();
       return compileBlock(catchClause.body, expectedReturnType, ctx);
     },
     elseBranch: clauses.length <= index + 1
@@ -138,6 +158,7 @@ StatementInfo _compileCatchClause(
               clauses,
               index + 1,
               exceptionVar,
+              stackTraceVar,
               expectedReturnType,
             );
           },

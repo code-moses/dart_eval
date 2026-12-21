@@ -91,7 +91,7 @@ class $StackTrace implements StackTrace, $Instance {
           params: [],
           namedParams: [],
         ),
-        isStatic: false,
+        isStatic: true,
       ),
     },
     setters: {},
@@ -143,7 +143,7 @@ class $StackTrace implements StackTrace, $Instance {
     $Value? target,
     List<$Value?> args,
   ) {
-    return $StackTrace.wrap(StackTrace.current);
+    return $StackTrace.wrap(runtime.captureStackTrace());
   }
 
   static const __$StackTrace$fromString = $Function(_$StackTrace$fromString);

@@ -142,6 +142,98 @@ int main() {
       ]);
     });
 
+    test('catch (e, s) in evaluated code', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+void fail() {
+  throw Exception('x');
+}
+String main() {
+  try {
+    fail();
+  } catch (e, s) {
+    return s.toString();
+  }
+  return '';
+}
+''',
+        },
+      });
+      expect(
+        runtime.executeLib('package:example/main.dart', 'main'),
+        $String(
+          '#0      fail (package:example/main.dart:2:3)\n'
+          '#1      main (package:example/main.dart:6:5)\n',
+        ),
+      );
+    });
+
+    test('typed catch clauses bind the stack trace', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+String main() {
+  try {
+    throw FormatException('x');
+  } on StateError catch (e, s) {
+    return 'state';
+  } on FormatException catch (e, s) {
+    return 'format ' + s.toString();
+  }
+}
+''',
+        },
+      });
+      expect(
+        runtime.executeLib('package:example/main.dart', 'main'),
+        $String('format #0      main (package:example/main.dart:3:5)\n'),
+      );
+    });
+
+    test('rethrow keeps the original stack trace', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+void fail() {
+  throw Exception('x');
+}
+void main() {
+  try {
+    fail();
+  } catch (e) {
+    print('caught');
+    rethrow;
+  }
+}
+''',
+        },
+      });
+      final trace = _hostTrace(runtime) as EvalStackTrace;
+      expect(trace.frames, [_frame('fail', 2, 3), _frame('main', 6, 5)]);
+    });
+
+    test('throwing a caught exception again starts a new stack trace', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+void fail() {
+  throw Exception('x');
+}
+void main() {
+  try {
+    fail();
+  } catch (e) {
+    throw e;
+  }
+}
+''',
+        },
+      });
+      final trace = _hostTrace(runtime) as EvalStackTrace;
+      expect(trace.frames, [_frame('main', 8, 5)]);
+    });
+
     test('exception passing through finally keeps its stack trace', () {
       final runtime = compiler.compileWriteAndLoad({
         'example': {
@@ -193,6 +285,33 @@ void main() {
       );
     });
 
+    test('exception from a closure can be caught by its caller', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+String main() {
+  try {
+    [1].forEach((x) {
+      throw Exception('in closure');
+    });
+  } catch (e, s) {
+    return s.toString();
+  }
+  return '';
+}
+''',
+        },
+      });
+      expect(
+        runtime.executeLib('package:example/main.dart', 'main'),
+        $String(
+          '#0      main.<anonymous closure> (package:example/main.dart:4:7)\n'
+          '<host code>\n'
+          '#1      main (package:example/main.dart:3:9)\n',
+        ),
+      );
+    });
+
     test('local functions', () {
       final runtime = compiler.compileWriteAndLoad({
         'example': {
@@ -208,6 +327,28 @@ void main() {
       });
       final trace = _hostTrace(runtime) as EvalStackTrace;
       expect(trace.frames, [_frame('main.inner', 3, 5), _frame('main', 5, 3)]);
+    });
+
+    test('StackTrace.current', () {
+      final runtime = compiler.compileWriteAndLoad({
+        'example': {
+          'main.dart': '''
+String inner() {
+  return StackTrace.current.toString();
+}
+String main() {
+  return inner();
+}
+''',
+        },
+      });
+      expect(
+        runtime.executeLib('package:example/main.dart', 'main'),
+        $String(
+          '#0      inner (package:example/main.dart:2:21)\n'
+          '#1      main (package:example/main.dart:5:10)\n',
+        ),
+      );
     });
 
     test('frames in part files report the part URI', () {

@@ -233,6 +233,12 @@ class Evc {
   /// [AssertBoxState]
   static const OP_ASSERT_BOX_STATE = 74;
 
+  /// [Rethrow]
+  static const OP_RETHROW = 75;
+
+  /// [PushCaughtStackTrace]
+  static const OP_PUSH_CAUGHT_STACK_TRACE = 76;
+
   static List<int> i16b(int i16) {
     final x = ByteData(2);
     x.setInt16(0, i16);
@@ -358,4 +364,6 @@ final List<OpLoader> ops = [
   (Runtime rt) => BoxSet(rt), // 72
   (Runtime rt) => PushFunctionPtrCopyCapture(rt), // 73
   (Runtime rt) => AssertBoxState(rt), // 74
+  (Runtime rt) => Rethrow(rt), // 75
+  (Runtime rt) => PushCaughtStackTrace(rt), // 76
 ];

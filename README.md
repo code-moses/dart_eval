@@ -164,13 +164,30 @@
 >   `bool` result can be negated and members resolve statically; unannotated, `void` and
 >   generic local functions stay `dynamic`
 >
+> **Source-level stack traces**
+> - The compiler emits a map from bytecode ops to source locations (file, line, column and
+>   enclosing function), so exceptions report exactly where in the evaluated code they
+>   occurred, formatted like a Dart VM trace (`#0      Foo.bar (package:app/main.dart:12:7)`).
+>   A `<host code>` line marks where evaluated code was called back from host code, e.g. a
+>   closure invoked by `List.forEach`
+> - An exception that escapes evaluated code is rethrown to the host unchanged (same object
+>   and type) with an `EvalStackTrace` as its `StackTrace` (evaluated frames followed by the
+>   host trace); errors that surface as `RuntimeException` carry it as `evalStackTrace` and
+>   print it above the existing runtime state dump
+> - In scripts, `catch (e, s)` binds the stack trace (previously the parameter was ignored),
+>   `rethrow` and `finally` keep the original throw site, and `StackTrace.current` works
+>   (previously it failed to compile) and returns the evaluated code's trace
+> - Set `Compiler.emitSourceMap = false` for smaller EVC files; traces then fall back to
+>   bytecode offsets. The EVC format version is now 84, so cached `.evc` files must be
+>   recompiled
+>
 > **Documented patterns**
 > - [test/plugin_globals_test.dart](test/plugin_globals_test.dart) demonstrates providing
 >   host-defined globals (e.g. `currententry['quantity'] as int`) through an `EvalPlugin` — a
 >   bridge class with `[]`/`[]=` plus `addSource` top-level getters — so scripts are compiled
 >   and cached once as EVC bytecode while host values change freely between executions.
 >
-> All fixes are covered by regression tests; the full test suite passes (599 tests,
+> All fixes are covered by regression tests; the full test suite passes (616 tests,
 > none skipped). [test/dart_semantics_test.dart](test/dart_semantics_test.dart) additionally
 > asserts, feature by feature, that evaluated code matches what the equivalent native Dart
 > program produces.

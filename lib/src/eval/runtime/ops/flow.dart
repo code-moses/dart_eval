@@ -426,6 +426,44 @@ class Throw implements EvcOp {
   String toString() => 'Throw (L$_location)';
 }
 
+/// Rethrow a caught exception, keeping the stack trace it was originally
+/// thrown with.
+class Rethrow implements EvcOp {
+  Rethrow(Runtime exec) : _location = exec._readInt16();
+
+  Rethrow.make(this._location);
+
+  static const int LEN = Evc.BASE_OPLEN + Evc.I16_LEN;
+
+  final int _location;
+
+  @override
+  void run(Runtime runtime) => runtime.$throw(runtime.frame[_location]);
+
+  @override
+  String toString() => 'Rethrow (L$_location)';
+}
+
+/// Push the stack trace of the exception just caught by a catch block (as a
+/// boxed [StackTrace]) onto the stack.
+class PushCaughtStackTrace implements EvcOp {
+  PushCaughtStackTrace(Runtime exec);
+
+  PushCaughtStackTrace.make();
+
+  static const int LEN = Evc.BASE_OPLEN;
+
+  @override
+  void run(Runtime runtime) {
+    runtime.frame[runtime.frameOffset++] = $StackTrace.wrap(
+      runtime.caughtStackTrace ?? runtime.captureStackTrace(),
+    );
+  }
+
+  @override
+  String toString() => 'PushCaughtStackTrace()';
+}
+
 class PopCatch implements EvcOp {
   PopCatch(Runtime exec);
 

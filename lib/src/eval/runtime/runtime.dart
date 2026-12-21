@@ -718,6 +718,10 @@ class Runtime {
         return [Evc.OP_TRY, ...Evc.i32b(op._catchOffset)];
       case Throw op:
         return [Evc.OP_THROW, ...Evc.i16b(op._location)];
+      case Rethrow op:
+        return [Evc.OP_RETHROW, ...Evc.i16b(op._location)];
+      case PushCaughtStackTrace _:
+        return [Evc.OP_PUSH_CAUGHT_STACK_TRACE];
       case PopCatch _:
         return [Evc.OP_POP_CATCH];
       case IsType op:
