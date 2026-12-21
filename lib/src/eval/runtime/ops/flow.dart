@@ -507,11 +507,11 @@ class PushFinally implements EvcOp {
 class _FinallyCompletion {
   const _FinallyCompletion(this.kind, [this.value, this.stackTrace]);
 
-  static const normal = 0, return_ = 1, throw_ = 2;
+  static const normal = 0, return_ = 1, throw_ = 2, jump = 3;
 
   final int kind;
 
-  /// The pending return value or exception.
+  /// The pending return value, exception, or (for [jump]) program offset.
   final Object? value;
 
   /// The stack trace of the pending exception.
@@ -547,9 +547,17 @@ class EnterFinally implements EvcOp {
       // Entered by completing the try or catch block: unregister the finally
       // block, so exceptions thrown from it propagate to the enclosing handler
       runtime.catchStack.last.length -= 2;
-      completion = runtime.catchControlFlowOutcome == _FinallyCompletion.return_
-          ? _FinallyCompletion(_FinallyCompletion.return_, runtime.returnValue)
-          : const _FinallyCompletion(_FinallyCompletion.normal);
+      completion = switch (runtime.catchControlFlowOutcome) {
+        _FinallyCompletion.return_ => _FinallyCompletion(
+          _FinallyCompletion.return_,
+          runtime.returnValue,
+        ),
+        _FinallyCompletion.jump => _FinallyCompletion(
+          _FinallyCompletion.jump,
+          runtime.pendingJumpTarget,
+        ),
+        _ => const _FinallyCompletion(_FinallyCompletion.normal),
+      };
     }
     runtime.catchControlFlowOutcome = -1;
     runtime.frame[runtime.frameOffset++] = completion;
@@ -561,8 +569,9 @@ class EnterFinally implements EvcOp {
 
 /// Last op of a finally block that completes normally: resume the completion
 /// of the try or catch block saved by [EnterFinally] in the given frame slot,
-/// i.e. continue after the try statement, complete the pending return, or
-/// rethrow the pending exception.
+/// i.e. continue after the try statement, complete the pending return,
+/// rethrow the pending exception, or continue the pending `break`/`continue`
+/// (see [LeaveTry]).
 class ExitFinally implements EvcOp {
   ExitFinally(Runtime exec) : _location = exec._readInt16();
 
@@ -583,11 +592,44 @@ class ExitFinally implements EvcOp {
         // May return into an enclosing finally block, see [Return]
         runtime.catchControlFlowOutcome = 1;
         _returnFromFrame(runtime);
+      case _FinallyCompletion.jump:
+        // The completion slot is the first slot of the finally block; the
+        // jump target expects the frame as it was before the try statement
+        runtime.frameOffset = _location;
+        runtime._prOffset = completion.value as int;
     }
   }
 
   @override
   String toString() => 'ExitFinally (L$_location)';
+}
+
+/// Leave the try or catch block of a try statement with a finally block,
+/// for a `break` or `continue`: run the finally block, then continue at
+/// the given program offset.
+///
+/// Emitted at the `break`/`continue` site for each enclosing try/finally,
+/// with the op after it as the target, so that nested finally blocks run in
+/// turn before the final jump.
+class LeaveTry implements EvcOp {
+  LeaveTry(Runtime exec) : _target = exec._readInt32();
+
+  LeaveTry.make(this._target);
+
+  static const int LEN = Evc.BASE_OPLEN + Evc.I32_LEN;
+
+  final int _target;
+
+  @override
+  void run(Runtime runtime) {
+    runtime.catchControlFlowOutcome = _FinallyCompletion.jump;
+    runtime.pendingJumpTarget = _target;
+    // Return from the try/finally pseudo-frame into the finally block
+    _returnFromFrame(runtime);
+  }
+
+  @override
+  String toString() => 'LeaveTry (then @$_target)';
 }
 
 /// Pop the current frame (or try/finally pseudo-frame) and return to the

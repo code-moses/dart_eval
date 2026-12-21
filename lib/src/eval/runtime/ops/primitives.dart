@@ -777,3 +777,69 @@ class AssertBoxState implements EvcOp {
   String toString() =>
       'AssertBoxState (L$_reg, ${_expectBoxed ? 'boxed' : 'unboxed'})';
 }
+
+/// Brings the value at the given location on the runtime frame into the
+/// expected representation (boxed [$Value] or unboxed), whichever it is in.
+///
+/// Used where control can arrive from many points with different box states,
+/// such as a catch or finally block, which can be entered from anywhere in
+/// the try block. The kind selects how a raw value is boxed, matching the box
+/// op for the variable's type. Null is left as-is, as it is consistent with
+/// either state.
+class EnsureBoxState implements EvcOp {
+  EnsureBoxState(Runtime runtime)
+    : _reg = runtime._readInt16(),
+      _boxed = runtime._readUint8() > 0,
+      _kind = runtime._readUint8();
+
+  EnsureBoxState.make(this._reg, this._boxed, this._kind);
+
+  final int _reg;
+  final bool _boxed;
+  final int _kind;
+
+  static const int LEN = Evc.BASE_OPLEN + Evc.I16_LEN + Evc.I8_LEN * 2;
+
+  static const kindInt = 0,
+      kindDouble = 1,
+      kindNum = 2,
+      kindBool = 3,
+      kindString = 4,
+      kindList = 5,
+      kindMap = 6,
+      kindSet = 7;
+
+  @override
+  void run(Runtime runtime) {
+    final value = runtime.frame[_reg];
+    if (value == null) {
+      return;
+    }
+    if (value is $Value) {
+      if (!_boxed) {
+        runtime.frame[_reg] = value is $ValueView
+            ? value.$unboxedView
+            : value.$value;
+      }
+      return;
+    }
+    if (!_boxed) {
+      return;
+    }
+    final EvcOp box = switch (_kind) {
+      kindInt => BoxInt.make(_reg),
+      kindDouble => BoxDouble.make(_reg),
+      kindNum => BoxNum.make(_reg),
+      kindBool => BoxBool.make(_reg),
+      kindString => BoxString.make(_reg),
+      kindList => BoxList.make(_reg),
+      kindMap => BoxMap.make(_reg),
+      _ => BoxSet.make(_reg),
+    };
+    box.run(runtime);
+  }
+
+  @override
+  String toString() =>
+      'EnsureBoxState (L$_reg, ${_boxed ? 'boxed' : 'unboxed'}, kind $_kind)';
+}

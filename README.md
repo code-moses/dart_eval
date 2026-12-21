@@ -112,6 +112,14 @@
 >   catches later exceptions of its function; and returning from inside a `try` no longer
 >   corrupts the caller's local variables. The pending completion of a try block now lives in
 >   a frame slot instead of runtime-global fields
+> - `break`/`continue` out of a `try` or `catch` block work: a `catch` is unregistered (a
+>   later exception was caught by it), a `finally` runs before the jump (previously the
+>   jump was ignored or crashed), nested `finally` blocks run in turn, and a `return`/`throw`
+>   in the `finally` overrides the jump as in Dart. Catch and finally blocks bring the
+>   locals into the box state they were compiled for on entry, since they can be entered from
+>   anywhere in the try block (an exception thrown after a local was boxed, e.g. by string
+>   interpolation, crashed the catch block), and the try block is compiled for the box state
+>   it actually starts in rather than that at the end of the finally block
 > - Boxing a list preserves its identity, so aliased references observe mutations
 >   (`final b = a; b.add(4);` changes `a.length`) — boxing previously copied the list
 > - Cascade property assignments (`Box()..a = 1..b = 2`) mutate the actual target instead of
@@ -188,7 +196,7 @@
 >   `rethrow` and `finally` keep the original throw site, and `StackTrace.current` works
 >   (previously it failed to compile) and returns the evaluated code's trace
 > - Set `Compiler.emitSourceMap = false` for smaller EVC files; traces then fall back to
->   bytecode offsets. The EVC format version is now 85, so cached `.evc` files must be
+>   bytecode offsets. The EVC format version is now 86, so cached `.evc` files must be
 >   recompiled
 >
 > **Documented patterns**
@@ -197,7 +205,7 @@
 >   bridge class with `[]`/`[]=` plus `addSource` top-level getters — so scripts are compiled
 >   and cached once as EVC bytecode while host values change freely between executions.
 >
-> All fixes are covered by regression tests; the full test suite passes (626 tests,
+> All fixes are covered by regression tests; the full test suite passes (650 tests,
 > none skipped). [test/dart_semantics_test.dart](test/dart_semantics_test.dart) additionally
 > asserts, feature by feature, that evaluated code matches what the equivalent native Dart
 > program produces.

@@ -92,7 +92,7 @@ class _UnloadedEnumValues {
 ///
 class Runtime {
   /// The current runtime version code
-  static const int versionCode = 85;
+  static const int versionCode = 86;
 
   /// Construct a runtime from EVC bytecode. When possible, use the
   /// [Runtime.ofProgram] constructor instead to reduce loading time.
@@ -749,6 +749,15 @@ class Runtime {
         return [Evc.OP_ENTER_FINALLY];
       case ExitFinally op:
         return [Evc.OP_EXIT_FINALLY, ...Evc.i16b(op._location)];
+      case LeaveTry op:
+        return [Evc.OP_LEAVE_TRY, ...Evc.i32b(op._target)];
+      case EnsureBoxState op:
+        return [
+          Evc.OP_ENSURE_BOX_STATE,
+          ...Evc.i16b(op._reg),
+          op._boxed ? 1 : 0,
+          op._kind,
+        ];
       case MaybeBoxNull op:
         return [Evc.OP_MAYBE_BOX_NULL, ...Evc.i16b(op._reg)];
       case PushRuntimeType op:
@@ -802,9 +811,14 @@ class Runtime {
 
   /// How the most recent try or catch block (or function) completed: 0 =
   /// normally, 1 = return (with [returnValue]), 2 = throw (with
-  /// [rethrowException]). Read by [EnterFinally] when entering a finally
-  /// block, which saves it in the frame.
+  /// [rethrowException]), 3 = break/continue (with [pendingJumpTarget]).
+  /// Read by [EnterFinally] when entering a finally block, which saves it in
+  /// the frame.
   int catchControlFlowOutcome = -1;
+
+  /// Program offset a `break`/`continue` continues at once the finally block
+  /// it passes through ran, see [LeaveTry].
+  int pendingJumpTarget = -1;
 
   /// The exception that is being propagated through a finally block, until
   /// [EnterFinally] saves it in the frame.

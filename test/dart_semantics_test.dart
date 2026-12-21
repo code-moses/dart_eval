@@ -1207,6 +1207,438 @@ void main() {
     });
   });
 
+  group('break and continue across try statements', () {
+    test('break out of a try/catch unregisters its catch', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            try {
+              for (var i = 0; i < 3; i++) {
+                try { if (i == 1) break; log += 'b$i;'; } catch (e) { return 'stale'; }
+              }
+              throw 'X';
+            } catch (e) { log += 'outer;'; }
+            return log;
+          }
+        '''),
+        $String('b0;outer;'),
+      );
+    });
+
+    test('break out of a try/finally runs the finally', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try { if (i == 1) break; log += 'b$i;'; } finally { log += 'f$i;'; }
+            }
+            return log + 'done';
+          }
+        '''),
+        $String('b0;f0;f1;done'),
+      );
+    });
+
+    test('continue inside a try/finally runs the finally', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try { if (i == 1) continue; log += 'b$i;'; } finally { log += 'f$i;'; }
+            }
+            return log + 'done';
+          }
+        '''),
+        $String('b0;f0;f1;b2;f2;done'),
+      );
+    });
+
+    test('continue inside a try/catch, then an exception', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 4; i++) {
+              try { if (i.isOdd) continue; log += 'b$i;'; if (i == 2) throw 'T'; } catch (e) { log += 'c$i;'; }
+            }
+            return log;
+          }
+        '''),
+        $String('b0;b2;c2;'),
+      );
+    });
+
+    test('break inside a catch block', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try { throw 'E$i'; } catch (e) { log += 'c$e;'; if (i == 1) break; }
+            }
+            final after = 'after';
+            return log + after;
+          }
+        '''),
+        $String('cE0;cE1;after'),
+      );
+    });
+
+    test('continue inside a catch block runs the finally', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try { throw 'E'; } catch (e) { if (i == 1) continue; log += 'c$i;'; } finally { log += 'f$i;'; }
+            }
+            return log;
+          }
+        '''),
+        $String('c0;f0;f1;c2;f2;'),
+      );
+    });
+
+    test('break through nested try/finally runs both finally blocks', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try {
+                final a = 'x';
+                try { if (i == 1) break; } finally { log += 'in$i;'; }
+                log += a;
+              } finally { log += 'out$i;'; }
+            }
+            final z = 7;
+            return log + '|$z';
+          }
+        '''),
+        $String('in0;xout0;in1;out1;|7'),
+      );
+    });
+
+    test('return in finally overrides a pending break', () {
+      expect(
+        run(r'''
+          String f() {
+            for (var i = 0; i < 3; i++) {
+              try { break; } finally { return 'fromFinally'; }
+            }
+            return 'afterLoop';
+          }
+          String main() => f();
+        '''),
+        $String('fromFinally'),
+      );
+    });
+
+    test('break inside finally drops the pending exception', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try { throw 'E'; } finally { log += 'f$i;'; break; }
+            }
+            return log + 'done';
+          }
+        '''),
+        $String('f0;done'),
+      );
+    });
+
+    test('break out of try/finally keeps locals intact', () {
+      expect(
+        run(r'''
+          int main() {
+            var n = 0;
+            var sum = 0;
+            while (true) {
+              final k = n * 2;
+              try {
+                final j = k + 1;
+                if (n == 3) break;
+                sum += j;
+              } finally {
+                n++;
+              }
+            }
+            final tail = 100;
+            return sum + tail + n;
+          }
+        '''),
+        113,
+      );
+    });
+
+    test('continue in try and catch of a for-in loop', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (final x in [1, 2, 3, 4]) {
+              try {
+                if (x == 2) continue;
+                if (x == 3) throw 'three';
+                log += 'b$x;';
+              } catch (e) {
+                log += 'c$x;';
+                continue;
+              } finally {
+                log += 'f$x;';
+              }
+              log += 'tail$x;';
+            }
+            return log;
+          }
+        '''),
+        $String('b1;f1;tail1;f2;c3;f3;b4;f4;tail4;'),
+      );
+    });
+
+    test('break out of try/finally in a do-while loop', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            var i = 0;
+            do {
+              try { if (i == 2) break; log += 'b$i;'; } finally { log += 'f$i;'; }
+              i++;
+            } while (i < 5);
+            return log;
+          }
+        '''),
+        $String('b0;f0;b1;f1;f2;'),
+      );
+    });
+
+    test('function breaking out of try/finally can be called again', () {
+      expect(
+        run(r'''
+          int f(int n) {
+            var s = 0;
+            for (var i = 0; i < n; i++) {
+              try { if (i == 2) break; s += i; } finally { s += 10; }
+            }
+            return s;
+          }
+          int main() {
+            final a = 1;
+            final b = f(5);
+            final c = f(1);
+            return a + b + c;
+          }
+        '''),
+        42,
+      );
+    });
+
+    test('a finally left by break does not catch later exceptions', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            try {
+              for (var i = 0; i < 3; i++) {
+                try { break; } finally { log += 'f;'; }
+              }
+              throw 'later';
+            } catch (e) { log += 'caught $e;'; }
+            return log;
+          }
+        '''),
+        $String('f;caught later;'),
+      );
+    });
+
+    test('catch sees locals boxed before the throw', () {
+      expect(
+        run(r'''
+          String main() {
+            var i = 1; var d = 1.5; var b = true; var s = 'x'; var l = [1, 2]; var m = {'a': 1};
+            try { final t = '$i $d $b $s $l $m'; l.add(3); throw t; }
+            catch (e) { i = i + 1; d = d * 2; b = !b; s = s + 'y'; l.add(i); m['b'] = i; }
+            return '$i $d $b $s $l $m';
+          }
+        '''),
+        $String('2 3.0 false xy [1, 2, 3, 2] {a: 1, b: 2}'),
+      );
+    });
+
+    test('finally changing outer locals with continue', () {
+      expect(
+        run(r'''
+          String main() {
+            var n = 0; var total = 0.0;
+            for (var k = 0; k < 4; k++) {
+              try { if (k == 2) continue; n = n + k; }
+              finally { total = total + n / 2; final msg = 'k=$k n=$n'; if (msg.isEmpty) return 'never'; }
+            }
+            return '$n $total';
+          }
+        '''),
+        $String('4 3.0'),
+      );
+    });
+
+    test('break leaves only the inner loop and its try', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              try {
+                for (var j = 0; j < 3; j++) {
+                  try { if (j == 1) break; log += '$i$j;'; } finally { log += 'f$i$j;'; }
+                }
+                if (i == 1) continue;
+                log += 'end$i;';
+              } finally { log += 'F$i;'; }
+            }
+            return log;
+          }
+        '''),
+        $String('00;f00;f01;end0;F0;10;f10;f11;F1;20;f20;f21;end2;F2;'),
+      );
+    });
+
+    test('break and continue in typed catch clauses', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 5; i++) {
+              try {
+                if (i == 1) throw FormatException('f');
+                if (i == 2) throw StateError('s');
+                if (i == 4) throw ArgumentError('a');
+                log += 'ok$i;';
+              } on FormatException catch (e) { log += 'fmt;'; continue; }
+              on StateError catch (e, st) { log += 'state;'; if (st.toString().isEmpty) break; continue; }
+              catch (e) { log += 'other;'; break; }
+              finally { log += 'f$i;'; }
+              log += 'tail$i;';
+            }
+            return log;
+          }
+        '''),
+        $String('ok0;f0;tail0;fmt;f1;state;f2;ok3;f3;tail3;other;f4;'),
+      );
+    });
+
+    test('closures created in a try left by break', () {
+      expect(
+        run(r'''
+          String main() {
+            final fns = <String Function()>[];
+            for (var i = 0; i < 4; i++) {
+              try { final v = i * 10; fns.add(() => 'v$v'); if (i == 2) break; }
+              finally { fns.add(() => 'f$i'); }
+            }
+            return fns.map((f) => f()).join(',');
+          }
+        '''),
+        $String('v0,f0,v10,f1,v20,f2'),
+      );
+    });
+
+    test('return through nested finally blocks in a loop', () {
+      expect(
+        run(r'''
+          int f() {
+            var acc = 0;
+            for (var i = 0; i < 10; i++) {
+              try { try { if (i == 3) return acc; acc += i; } finally { acc += 100; } }
+              finally { acc += 1000; }
+            }
+            return -1;
+          }
+          String main() { final a = 5; final r = f(); return '$a $r'; }
+        '''),
+        $String('5 3303'),
+      );
+    });
+
+    test('continue from try and catch in a while loop', () {
+      expect(
+        run(r'''
+          int main() {
+            var i = 0; var errors = 0; var sum = 0;
+            while (i < 10) {
+              i++;
+              try { if (i % 3 == 0) throw 'skip'; if (i % 2 == 0) continue; sum += i; }
+              catch (e) { errors++; continue; }
+              finally { sum += 1000; }
+              sum += 1;
+            }
+            return sum + errors * 1000000;
+          }
+        '''),
+        3010016,
+      );
+    });
+
+    test('catch and finally see numeric locals changed in try', () {
+      expect(
+        run(r'''
+          String main() {
+            num x = 1; int y = 2;
+            try { x = x + 0.5; y = y * 3; if (x > 1) throw 'boom'; }
+            catch (e) { x = x * 2; y = y + 1; }
+            finally { y = y + 100; }
+            return '$x $y';
+          }
+        '''),
+        $String('3.0 107'),
+      );
+    });
+
+    test('rethrow out of a loop through finally', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            try {
+              for (var i = 0; i < 3; i++) {
+                try { if (i == 1) throw 'E$i'; }
+                catch (e) { log += 'c$e;'; rethrow; }
+                finally { log += 'f$i;'; }
+              }
+            } catch (e) { log += 'outer$e;'; }
+            return log;
+          }
+        '''),
+        $String('f0;cE1;f1;outerE1;'),
+      );
+    });
+
+    test('break in an else branch inside try/finally', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 4; i++) {
+              try {
+                if (i < 2) { log += 'a$i;'; } else { log += 'b$i;'; break; }
+                final t = 't$i;';
+                log += t;
+              } finally { log += 'f$i;'; }
+            }
+            final done = 'done';
+            return log + done;
+          }
+        '''),
+        $String('a0;t0;f0;a1;t1;f1;b2;f2;done'),
+      );
+    });
+  });
+
   group('break and continue in branches', () {
     test('break in an else branch', () {
       expect(

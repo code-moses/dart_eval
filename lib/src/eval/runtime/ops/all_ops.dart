@@ -242,6 +242,12 @@ class Evc {
   /// [ExitFinally]
   static const OP_EXIT_FINALLY = 77;
 
+  /// [LeaveTry]
+  static const OP_LEAVE_TRY = 78;
+
+  /// [EnsureBoxState]
+  static const OP_ENSURE_BOX_STATE = 79;
+
   static List<int> i16b(int i16) {
     final x = ByteData(2);
     x.setInt16(0, i16);
@@ -370,4 +376,6 @@ final List<OpLoader> ops = [
   (Runtime rt) => Rethrow(rt), // 75
   (Runtime rt) => PushCaughtStackTrace(rt), // 76
   (Runtime rt) => ExitFinally(rt), // 77
+  (Runtime rt) => LeaveTry(rt), // 78
+  (Runtime rt) => EnsureBoxState(rt), // 79
 ];
