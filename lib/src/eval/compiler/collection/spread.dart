@@ -33,8 +33,12 @@ List<TypeRef> compileCollectionSpread(
   final sourceContext = requiredType
       .copyWith(arguments: interfaceArgumentsOf(target.type))
       .withNullable(element.isNullAware);
-  final collection =
+  var collection =
       source ?? compileExpression(element.expression, ctx, sourceContext);
+  // Lenient null safety: `...xs` on a nullable `xs` checks it for null.
+  if (!element.isNullAware) {
+    collection = implicitNullCheck(ctx, collection, source: element);
+  }
   if (element.isNullAware && collection.type.isSpec(CoreTypes.nullType)) {
     return const [];
   }

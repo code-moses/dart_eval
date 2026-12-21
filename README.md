@@ -27,9 +27,15 @@
 >   `toInt()` or `toDouble()` instead of throwing, also for `dynamic` or `Object` values
 >   that hold a num at runtime. Null and non-numeric values still throw, unless the
 >   target is nullable and `softNullableCasts` is on.
+> - `Compiler.softNullSafety`: a nullable value is accepted where its non-nullable type is
+>   required (assignments, arguments, returns, collection elements, operators, conditions,
+>   `for-in`, spreads), as if it carried an implicit `!`. Non-null values behave as before;
+>   a null value throws a TypeError at that point. For scripts written against the lenient
+>   0.8 compiler. Unlike 0.8, a null never flows silently into a non-nullable variable.
 >
 > **Tests**: [stack_trace_test.dart](test/language/stack_trace_test.dart),
 > [soft_casts_test.dart](test/language/soft_casts_test.dart),
+> [soft_null_safety_test.dart](test/language/soft_null_safety_test.dart),
 > [dart_semantics_test.dart](test/language/dart_semantics_test.dart) (edge cases checked
 > against the Dart VM) and [plugin_globals_test.dart](test/interop/plugin_globals_test.dart)
 > (host globals through an `EvalPlugin` with cached bytecode).

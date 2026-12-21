@@ -72,11 +72,13 @@ Variable compilePrefixExpression(
   }
 
   // `!e`'s operand has context type bool regardless of the outer bound.
-  final V = compileExpression(
+  var V = compileExpression(
     e.operand,
     ctx,
     method == '!' ? CoreTypes.bool.ref(ctx) : bound,
   );
+  // Lenient null safety: `-x` and `~x` on a nullable `x` check it for null.
+  if (method == '-' || method == '~') V = implicitNullCheck(ctx, V);
   final isDynamic = V.type.isSpec(CoreTypes.dynamic);
 
   if (method == '!' && !isDynamic && !V.type.isSpec(CoreTypes.bool)) {

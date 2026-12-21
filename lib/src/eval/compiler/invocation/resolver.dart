@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/conversion.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
 import 'package:dart_eval/src/eval/compiler/variable/value_facts.dart';
 import 'package:dart_eval/src/eval/ir/alu.dart';
@@ -1444,10 +1445,36 @@ final class CallResolver {
     if (method == null) {
       return invokeFunctionValue(receiver, args, namedArgs);
     }
-    final nullableOperator = _needsNullableOperatorExtension(
+    var nullableOperator = _needsNullableOperatorExtension(
       receiver.type,
       method,
     );
+    // `a + b` on a nullable `a` with no extension operator for it: lenient
+    // null safety checks `a` for null instead of rejecting the call.
+    if (nullableOperator &&
+        ctx.softNullSafety &&
+        resolveExtensionMember(
+              ctx,
+              receiver.type,
+              method == 'unary-' ? '-' : method,
+              arity: args.length,
+            ) ==
+            null) {
+      receiver = implicitNullCheck(ctx, receiver);
+      nullableOperator = _needsNullableOperatorExtension(receiver.type, method);
+    }
+    // Likewise for operands: `1 + b` on a nullable `b`.
+    if (ctx.softNullSafety &&
+        !nullableOperator &&
+        _nonNullReceiverOperators.contains(method)) {
+      args = [
+        for (final (i, arg) in args.indexed)
+          switch (operatorParameterType(receiver.type, method, i)) {
+            final parameter? => implicitNullCheck(ctx, arg, target: parameter),
+            null => arg,
+          },
+      ];
+    }
     final numericResult =
         (namedArgs == null || namedArgs.isEmpty) &&
             contextualNumericOperators.contains(method) &&

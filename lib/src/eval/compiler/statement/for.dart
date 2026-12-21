@@ -141,6 +141,12 @@ StatementInfo compileForEachLoop(
   required StatementInfo Function(CompilerContext, TypeRef?) body,
   List<AstNode> assignedNamesScan = const [],
 }) {
+  iterable = implicitNullCheck(
+    ctx,
+    iterable,
+    target: CoreTypes.iterable.ref(ctx),
+    source: parts.iterable,
+  );
   final itype = iterable.type;
   if (!itype.isAssignableTo(ctx, CoreTypes.iterable.ref(ctx))) {
     throw CompileError(
@@ -299,6 +305,12 @@ StatementInfo compileAwaitForLoop(
   if (!enclosing.isAsynchronous) {
     throw CompileError('await for can only be used in an async function', node);
   }
+  stream = implicitNullCheck(
+    ctx,
+    stream,
+    target: CoreTypes.stream.ref(ctx),
+    source: parts.iterable,
+  );
   final itype = stream.type;
   if (!itype.isAssignableTo(ctx, CoreTypes.stream.ref(ctx))) {
     throw CompileError(

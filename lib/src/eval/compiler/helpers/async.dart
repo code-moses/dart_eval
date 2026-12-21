@@ -5,6 +5,7 @@ import 'package:dart_eval/src/eval/ir/flow.dart';
 import 'package:dart_eval/src/eval/ir/async.dart';
 import 'package:dart_eval/src/eval/ir/representation.dart';
 import '../context.dart';
+import 'conversion.dart';
 import '../errors.dart';
 import '../statement/statement.dart';
 import '../type.dart';
@@ -18,7 +19,7 @@ StatementInfo doAsyncReturn(
   Variable? value,
 ) {
   final completer = ctx.lookupLocal('#completer')!.ssa;
-  final boxed = value?.boxIfNeeded(ctx);
+  var boxed = value?.boxIfNeeded(ctx);
   if (boxed != null) {
     final arguments = interfaceArgumentsOf(expectedReturnType);
     final expected = arguments.isEmpty
@@ -30,6 +31,11 @@ StatementInfo doAsyncReturn(
     // `asInstanceOf` fallback used to handle.
     final futureOrExpected = ctx.types.futureOr.instantiate([expected]);
     var compatible = boxed.type.isAssignableTo(ctx, futureOrExpected);
+    if (!compatible) {
+      // Lenient null safety: `return e` with a nullable `e` checks it for null.
+      boxed = implicitNullCheck(ctx, boxed, target: futureOrExpected);
+      compatible = boxed.type.isAssignableTo(ctx, futureOrExpected);
+    }
     if (!compatible) {
       final future = ctx.typeSystem.asInstanceOf(
         boxed.type,

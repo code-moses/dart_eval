@@ -154,6 +154,15 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
   /// default (standard Dart semantics).
   bool softNumericCasts = false;
 
+  /// Lenient null safety: when enabled, a nullable value is accepted where
+  /// its non-nullable type is required, as if it carried an implicit `!`.
+  /// This covers assignments, arguments, returns, collection elements,
+  /// operators (`a + b`, `a[i]`), conditions and `for-in`. A non-null value
+  /// behaves as before; a null value throws a TypeError at that point.
+  /// Meant for scripts written against the lenient 0.8 compiler. Off by
+  /// default (standard Dart semantics).
+  bool softNullSafety = false;
+
   // Add a plugin, which will only be run once.
   @override
   void addPlugin(EvalPlugin plugin) {
@@ -298,7 +307,8 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
     _ctx = CompilerContext(version: version)
       ..emitSourceMap = emitSourceMap
       ..softNullableCasts = softNullableCasts
-      ..softNumericCasts = softNumericCasts;
+      ..softNumericCasts = softNumericCasts
+      ..softNullSafety = softNullSafety;
 
     for (final plugin in _plugins) {
       if (!_appliedPlugins.contains(plugin.identifier)) {

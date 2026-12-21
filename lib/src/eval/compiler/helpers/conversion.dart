@@ -16,6 +16,45 @@ import '../values/abi.dart';
 import '../invocation/accessors.dart';
 import 'tearoff.dart';
 
+/// With [CompilerContext.softNullSafety], a nullable [value] used where its
+/// non-nullable type is required gets an implicit `!`: a null value throws
+/// a TypeError, any other value continues with the non-nullable type. With a
+/// [target], applies only when [value] doesn't fit [target] as is but would
+/// once null is excluded. Otherwise returns [value] unchanged, leaving any
+/// error to the caller.
+///
+/// Type parameters are left alone, since `T` may itself be nullable.
+Variable implicitNullCheck(
+  CompilerContext ctx,
+  Variable value, {
+  TypeRef? target,
+  AstNode? source,
+}) {
+  final type = value.type;
+  if (!ctx.softNullSafety ||
+      !type.nullable ||
+      type.isSpec(CoreTypes.dynamic) ||
+      type.isSpec(CoreTypes.nullType) ||
+      type.isTypeParameter) {
+    return value;
+  }
+  final nonNull = type.withNullable(false);
+  if (target != null &&
+      (target.nullable ||
+          target.isTypeParameter ||
+          type.isAssignableTo(ctx, target, forceAllowDynamic: false) ||
+          !nonNull.isAssignableTo(ctx, target, forceAllowDynamic: false))) {
+    return value;
+  }
+  final boxed = value.boxIfNeeded(ctx, source);
+  ctx.pushOp(
+    AssertType(boxed.ssa, ctx.runtimeTypes.idOf(CoreTypes.object.ref(ctx))),
+  );
+  // Detached from the operand's binding, so later reads don't see the
+  // local's nullable type through it. The local itself isn't promoted.
+  return boxed.copyWith(type: nonNull)..binding = null;
+}
+
 /// Converts a field/variable initializer value for a slot of type [target].
 /// Rejects statically-invalid initializers and emits the `int → double`
 /// widening when required. Runtime checks are emitted except against
@@ -28,6 +67,7 @@ Variable convertInitializer(
   AstNode? source,
   String? description,
 }) {
+  value = implicitNullCheck(ctx, value, target: target, source: source);
   final conversion = value.type.assignmentConversionTo(ctx, target);
   switch (conversion) {
     case AssignmentConversion.invalid:
@@ -156,6 +196,7 @@ Variable convertForAssignment(
   AstNode? source,
   String? description,
 }) {
+  value = implicitNullCheck(ctx, value, target: target, source: source);
   final conversion = value.type.assignmentConversionTo(ctx, target);
   // A target still carrying call-site inference placeholders can't reject
   // the value — the value constrains the placeholder instead (e.g. a

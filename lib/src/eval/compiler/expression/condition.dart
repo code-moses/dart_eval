@@ -204,13 +204,15 @@ void enforceConditionType(
   Variable value,
   AstNode? source,
 ) {
-  final conversion = value.type.assignmentConversionTo(
-    ctx,
-    CoreTypes.bool.ref(ctx),
-  );
+  var type = value.type;
+  // Lenient null safety: `bool?` gets an implicit `!` on conversion.
+  if (ctx.softNullSafety && type.nullable && !type.isTypeParameter) {
+    type = type.withNullable(false);
+  }
+  final conversion = type.assignmentConversionTo(ctx, CoreTypes.bool.ref(ctx));
   if (conversion == AssignmentConversion.invalid ||
       (conversion == AssignmentConversion.runtimeCheck &&
-          !value.type.isSpec(CoreTypes.dynamic))) {
+          !type.isSpec(CoreTypes.dynamic))) {
     throw CompileError("Conditions must have a static type of 'bool'", source);
   }
 }
