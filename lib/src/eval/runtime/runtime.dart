@@ -819,6 +819,24 @@ class Runtime {
   /// element from this stack and set [_prOffset] to the popped value.
   final catchStack = <List<int>>[];
 
+  /// For each entry into the VM loop ([execute] / [bridgeCall]), the program
+  /// offset of the evaluated code that (indirectly, through host code) made
+  /// the call, or -1 if the VM was entered from host code alone. Matches the
+  /// -1 markers on [callStack]; used to build stack traces across host code.
+  final _vmEntryCallers = <int>[];
+
+  /// Number of nested VM loops currently running.
+  var _vmDepth = 0;
+
+  /// Stack traces of exceptions thrown in evaluated code.
+  final _exceptionTraces = Expando<EvalStackTrace>();
+
+  /// Stack trace of the exception most recently caught by a catch block.
+  EvalStackTrace? caughtStackTrace;
+
+  /// Stack trace of [rethrowException].
+  EvalStackTrace? rethrowStackTrace;
+
   var declarations = <int, Map<String, int>>{};
   final declaredClasses = <int, Map<String, EvalClass>>{};
   //late final List<String> typeNames;
@@ -878,6 +896,8 @@ class Runtime {
   /// Users should use [executeLib] instead.
   dynamic execute(int entrypoint) {
     _setup();
+    _vmEntryCallers.add(_vmDepth > 0 ? _prOffset : -1);
+    _vmDepth++;
     _prOffset = entrypoint;
     try {
       callStack.add(-1);
@@ -891,9 +911,17 @@ class Runtime {
     } on RuntimeException catch (_) {
       rethrow;
     } on WrappedException catch (e) {
-      throw e.exception;
+      _throwToHost(e);
     } catch (e, stk) {
-      throw RuntimeException(this, e, stk);
+      throw RuntimeException(
+        this,
+        e,
+        stk,
+        stackTraceOf(e) ?? captureStackTrace(),
+      );
+    } finally {
+      _vmDepth--;
+      _vmEntryCallers.removeLast();
     }
   }
 
@@ -901,6 +929,8 @@ class Runtime {
   /// For performance reasons, avoid making excessive use of this pattern, despite its convenience
   void bridgeCall(int $offset) {
     final savedOffset = _prOffset;
+    _vmEntryCallers.add(_vmDepth > 0 ? savedOffset : -1);
+    _vmDepth++;
     _prOffset = $offset;
     callStack.add(-1);
     catchStack.add([]);
@@ -915,15 +945,91 @@ class Runtime {
     } on RuntimeException catch (_) {
       rethrow;
     } on WrappedException catch (e) {
-      throw e.exception;
+      _throwToHost(e);
     } catch (e, stk) {
-      throw RuntimeException(this, e, stk);
+      throw RuntimeException(
+        this,
+        e,
+        stk,
+        stackTraceOf(e) ?? captureStackTrace(),
+      );
+    } finally {
+      _vmDepth--;
+      _vmEntryCallers.removeLast();
     }
   }
 
+  /// Rethrow an exception that escaped evaluated code to the host, with the
+  /// evaluated code's stack trace (followed by the host stack trace) as its
+  /// [StackTrace].
+  Never _throwToHost(WrappedException e) {
+    final trace = e.stackTrace ?? stackTraceOf(e.exception);
+    if (trace == null) {
+      throw e.exception;
+    }
+    Error.throwWithStackTrace(
+      e.exception,
+      trace.withHostTrace(StackTrace.current),
+    );
+  }
+
+  /// Capture the stack trace of the evaluated code at the current point of
+  /// execution, innermost frame first.
+  EvalStackTrace captureStackTrace() {
+    final ops = <int>[_prOffset - 1];
+    var entry = _vmEntryCallers.length - 1;
+    for (var i = callStack.length - 1; i >= 0; i--) {
+      final returnOffset = callStack[i];
+      if (returnOffset == -1) {
+        // Entry into the VM loop: continue with the evaluated code that called
+        // the host code that entered it, if any.
+        if (entry < 0) {
+          break;
+        }
+        final caller = _vmEntryCallers[entry--];
+        if (caller < 0) {
+          break;
+        }
+        ops
+          ..add(-1)
+          ..add(caller - 1);
+        continue;
+      }
+      final callOp = returnOffset - 1;
+      // try/finally blocks push a pseudo-frame onto the call stack
+      if (callOp < 0 || pr[callOp] is PushFinally) {
+        continue;
+      }
+      ops.add(callOp);
+    }
+    return EvalStackTrace(ops, sourceMap);
+  }
+
+  /// The stack trace of an exception thrown by evaluated code, if known.
+  EvalStackTrace? stackTraceOf(Object? exception) {
+    if (exception is WrappedException) {
+      return exception.stackTrace ?? stackTraceOf(exception.exception);
+    }
+    return _canAttachTrace(exception) ? _exceptionTraces[exception!] : null;
+  }
+
+  static bool _canAttachTrace(Object? o) =>
+      o != null && o is! num && o is! String && o is! bool && o is! Record;
+
   /// Throw an exception from the VM. This will unwind the stack until a
   /// catch block is found.
-  void $throw(dynamic exception) {
+  ///
+  /// The exception's stack trace is [stackTrace] if given, otherwise the
+  /// trace it was previously thrown with (e.g. for `rethrow`, or when it
+  /// returns from host code), otherwise the current stack trace.
+  void $throw(dynamic exception, [EvalStackTrace? stackTrace]) {
+    final unwrapped = exception is WrappedException
+        ? exception.exception
+        : exception;
+    final trace = stackTrace ?? stackTraceOf(exception) ?? captureStackTrace();
+    if (_canAttachTrace(unwrapped)) {
+      _exceptionTraces[unwrapped as Object] = trace;
+    }
     List<int> catchFrame;
     while (true) {
       catchFrame = catchStack.last;
@@ -938,18 +1044,18 @@ class Runtime {
 
       catchStack.removeLast();
       if (callStack.removeLast() == -1) {
-        throw exception is WrappedException
-            ? exception
-            : WrappedException(exception);
+        throw WrappedException(unwrapped, trace);
       }
     }
     var catchOffset = catchFrame.removeLast();
     if (catchOffset < 0) {
       rethrowException = exception;
+      rethrowStackTrace = trace;
       catchOffset = -catchOffset;
     } else {
       inCatch = true;
     }
+    caughtStackTrace = trace;
     frameOffset = frameOffsetStack.last;
     returnValue = exception is WrappedException
         ? exception.exception
@@ -1008,7 +1114,12 @@ class Runtime {
 
 /// An internal exception thrown while executing code in a [Runtime].
 class RuntimeException implements Exception {
-  const RuntimeException(this.runtime, this.caughtException, this.stackTrace);
+  const RuntimeException(
+    this.runtime,
+    this.caughtException,
+    this.stackTrace, [
+    this.evalStackTrace,
+  ]);
 
   /// The runtime that threw the exception.
   final Runtime runtime;
@@ -1018,6 +1129,9 @@ class RuntimeException implements Exception {
 
   /// The stack trace of the exception.
   final StackTrace stackTrace;
+
+  /// The stack trace of the evaluated code where the exception occurred.
+  final EvalStackTrace? evalStackTrace;
 
   @override
   String toString() {
@@ -1051,7 +1165,9 @@ class RuntimeException implements Exception {
       }
     }
 
+    final evalTrace = evalStackTrace;
     return 'dart_eval runtime exception: $caughtException\n'
+        '${evalTrace == null ? '' : 'EVAL STACK TRACE\n$evalTrace\n'}'
         '${stackTrace.toString().split("\n").take(3).join('\n')}\n'
         '$scopeNames\n'
         'RUNTIME STATE\n'
@@ -1068,9 +1184,12 @@ class RuntimeException implements Exception {
 /// bridge to rethrow the underlying exception directly rather than
 /// wrapping it in a [RuntimeException].
 class WrappedException implements Exception {
-  const WrappedException(this.exception);
+  const WrappedException(this.exception, [this.stackTrace]);
 
   final Object exception;
+
+  /// The stack trace of the evaluated code where [exception] was thrown.
+  final EvalStackTrace? stackTrace;
 
   @override
   String toString() {

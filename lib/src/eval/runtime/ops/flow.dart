@@ -200,7 +200,7 @@ class Return implements EvcOp {
     } else {
       // -2: end of a finally block.
       if (runtime.rethrowException != null) {
-        runtime.$throw(runtime.rethrowException!);
+        runtime.$throw(runtime.rethrowException!, runtime.rethrowStackTrace);
         return;
       }
       if (!runtime.finallyPendingReturn) {
@@ -419,7 +419,8 @@ class Throw implements EvcOp {
   final int _location;
 
   @override
-  void run(Runtime runtime) => runtime.$throw(runtime.frame[_location]);
+  void run(Runtime runtime) =>
+      runtime.$throw(runtime.frame[_location], runtime.captureStackTrace());
 
   @override
   String toString() => 'Throw (L$_location)';

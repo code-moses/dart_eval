@@ -182,9 +182,9 @@ class Await implements EvcOp {
       runtime.scopeNameStack.add('<asynchronous gap>');
 
       runtime.bridgeCall(continuation.programOffset);
-    } catch (e) {
+    } catch (e, stackTrace) {
       // temporary fix: this isn't correct, we need to reenter the eval loop
-      completer.completeError(e);
+      completer.completeError(e, stackTrace);
     }
   }
 
