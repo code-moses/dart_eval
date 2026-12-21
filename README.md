@@ -4,6 +4,36 @@
 [![Star on Github](https://img.shields.io/github/stars/ethanblake4/dart_eval?logo=github&colorB=orange&label=stars)](https://github.com/ethanblake4/dart_eval)
 [![Github-sponsors](https://img.shields.io/badge/sponsor-30363D?logo=GitHub-Sponsors&logoColor=EA4AAA)](https://github.com/sponsors/ethanblake4)
 
+> ## About this fork
+>
+> This fork ([code-moses/dart_eval](https://github.com/code-moses/dart_eval)) follows
+> [ethanblake4/dart_eval](https://github.com/ethanblake4/dart_eval) 1.0 and adds the
+> following changes. The fork of the 0.8 line is kept on the `legacy/0.8` branch.
+>
+> **Source-mapped stack traces**
+> - The compiler emits a source map from bytecode positions to `uri:line:column`
+>   (`Compiler.emitSourceMap`, on by default; the EVC format version is 142).
+> - Exceptions thrown in evaluated code carry an `EvalStackTrace` whose frames name the
+>   function, file, line and column, the same as the Dart VM reports them, including
+>   closures (`main.<anonymous closure>`) and part files. Host frames show as
+>   `<host code>`. The trace reaches `catch (e, s)` in guest code, `StackTrace.current`,
+>   and the host that called `executeLib`.
+>
+> **Opt-in lenient casts** (both off by default, keeping standard Dart semantics)
+> - `Compiler.softNullableCasts`: a failed cast to a *nullable* type (`value as T?`)
+>   evaluates to null instead of throwing, composing with `??` and `?.`. Casts to
+>   non-nullable types stay strict.
+> - `Compiler.softNumericCasts`: `as int` and `as double` convert numeric values with
+>   `toInt()` or `toDouble()` instead of throwing, also for `dynamic` or `Object` values
+>   that hold a num at runtime. Null and non-numeric values still throw, unless the
+>   target is nullable and `softNullableCasts` is on.
+>
+> **Tests**: [stack_trace_test.dart](test/language/stack_trace_test.dart),
+> [soft_casts_test.dart](test/language/soft_casts_test.dart),
+> [dart_semantics_test.dart](test/language/dart_semantics_test.dart) (edge cases checked
+> against the Dart VM) and [plugin_globals_test.dart](test/interop/plugin_globals_test.dart)
+> (host globals through an `EvalPlugin` with cached bytecode).
+
 `dart_eval` is an extensible bytecode compiler and interpreter for the Dart language, 
 written in Dart, enabling dynamic execution and codepush for Flutter and Dart AOT.
 
