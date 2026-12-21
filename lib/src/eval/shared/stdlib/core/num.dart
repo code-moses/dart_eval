@@ -7,12 +7,192 @@ class $num<T extends num> implements $Instance {
   $num(this.$value) : _superclass = $Object($value);
 
   static const $declaration = BridgeClassDef(
-    BridgeClassType(BridgeTypeRef(CoreTypes.num), isAbstract: true),
+    BridgeClassType(
+      BridgeTypeRef(CoreTypes.num),
+      $extends: BridgeTypeRef(CoreTypes.object),
+      $implements: [
+        BridgeTypeRef(CoreTypes.comparable, [
+          BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+        ]),
+      ],
+      isAbstract: true,
+    ),
     constructors: {},
     methods: {
-      // Other num methods are defined in builtins.dart
-      // since they have special requirements (return types dependent on
-      // argument types, etc.)
+      '+': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '-': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '*': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '%': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      'unary-': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [],
+        ),
+      ),
+      '/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '~/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '<': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '<=': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '>': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '>=': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'compareTo': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
       'parse': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
@@ -53,40 +233,28 @@ class $num<T extends num> implements $Instance {
 
       'toInt': BridgeMethodDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.int),
-            nullable: true,
-          ),
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
           params: [],
         ),
         isStatic: false,
       ),
       'toDouble': BridgeMethodDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.double),
-            nullable: true,
-          ),
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
           params: [],
         ),
         isStatic: false,
       ),
       'ceil': BridgeMethodDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.int),
-            nullable: true,
-          ),
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
           params: [],
         ),
         isStatic: false,
       ),
       'abs': BridgeMethodDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.num),
-            nullable: true,
-          ),
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
           params: [],
         ),
         isStatic: false,
@@ -214,16 +382,42 @@ class $num<T extends num> implements $Instance {
         isStatic: false,
       ),
     },
-    getters: {},
+    getters: {
+      'isNaN': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'isInfinite': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'isNegative': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'isFinite': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'sign': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+        ),
+      ),
+    },
     setters: {},
     fields: {},
     wrap: true,
   );
 
   /// Wrapper of [num.parse]
-  static $num? $parse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
-    final onError = args[1]?.$value as EvalCallable?;
+  static $num? $parse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
+    final onError = (s as $Value?)?.$value as EvalCallable?;
     final num result;
     try {
       result = num.parse(
@@ -232,11 +426,10 @@ class $num<T extends num> implements $Instance {
         onError == null
             ? null
             : (source) =>
-                  onError.call(runtime, null, [$String(source)])?.$value,
+                  onError.call(runtime, null, $String(source), null, 1)?.$value,
       );
     } on FormatException catch (e) {
       runtime.$throw($FormatException.wrap(e));
-      return null;
     }
     if (result is int) {
       return $int(result);
@@ -248,8 +441,8 @@ class $num<T extends num> implements $Instance {
   }
 
   /// Wrapper of [num.tryParse]
-  static $Value $tryParse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
+  static $Value $tryParse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
     final result = num.tryParse(source);
     if (result == null) {
       return $null();
@@ -270,60 +463,63 @@ class $num<T extends num> implements $Instance {
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case '+':
-        return __plus;
+        return $Closure(__plus.func, this);
+      // The nullary minus operator's canonical member name is `unary-`;
+      // __minus already handles a zero-argument call as unary negation.
       case '-':
-        return __minus;
       case 'unary-':
-        return __negate;
+        return $Closure(__minus.func, this);
       case '*':
-        return __mul;
+        return $Closure(__mul.func, this);
       case '/':
-        return __div;
+        return $Closure(__div.func, this);
+      case '~/':
+        return $Closure(__truncatediv.func, this);
 
       case '%':
-        return __mod;
+        return $Closure(__mod.func, this);
       case '<':
-        return __lt;
+        return $Closure(__lt.func, this);
       case '>':
-        return __gt;
+        return $Closure(__gt.func, this);
       case '<=':
-        return __lteq;
+        return $Closure(__lteq.func, this);
       case '>=':
-        return __gteq;
+        return $Closure(__gteq.func, this);
       case 'compareTo':
-        return __compareTo;
+        return $Closure(__compareTo.func, this);
       case 'toInt':
-        return __toInt;
+        return $Closure(__toInt.func, this);
       case 'toDouble':
-        return __toDouble;
+        return $Closure(__toDouble.func, this);
       case 'ceil':
-        return __ceil;
+        return $Closure(__ceil.func, this);
       case 'abs':
-        return __abs;
+        return $Closure(__abs.func, this);
       case 'floor':
-        return __floor;
+        return $Closure(__floor.func, this);
       case 'round':
-        return __round;
+        return $Closure(__round.func, this);
       case 'truncate':
-        return __truncate;
+        return $Closure(__truncate.func, this);
       case 'clamp':
-        return __clamp;
+        return $Closure(__clamp.func, this);
       case 'remainder':
-        return __remainder;
+        return $Closure(__remainder.func, this);
       case 'toStringAsFixed':
-        return __toStringAsFixed;
+        return $Closure(__toStringAsFixed.func, this);
       case 'toStringAsExponential':
-        return __toStringAsExponential;
+        return $Closure(__toStringAsExponential.func, this);
       case 'toStringAsPrecision':
-        return __toStringAsPrecision;
+        return $Closure(__toStringAsPrecision.func, this);
       case 'ceilToDouble':
-        return __ceilToDouble;
+        return $Closure(__ceilToDouble.func, this);
       case 'floorToDouble':
-        return __floorToDouble;
+        return $Closure(__floorToDouble.func, this);
       case 'roundToDouble':
-        return __roundToDouble;
+        return $Closure(__roundToDouble.func, this);
       case 'truncateToDouble':
-        return __truncateToDouble;
+        return $Closure(__truncateToDouble.func, this);
       case 'isNaN':
         return $bool($value.isNaN);
       case 'isInfinite':
@@ -349,8 +545,14 @@ class $num<T extends num> implements $Instance {
   T get $reified => $value;
 
   static const $Function __plus = $Function(_plus);
-  static $Value? _plus(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _plus(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value + other!.$value;
 
     if (evalResult is int) {
@@ -365,8 +567,18 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __minus = $Function(_minus);
-  static $Value? _minus(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _minus(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    if (((c is int ? c : 2 + (c as List).length) == 0)) {
+      final value = -target!.$value;
+      return value is int ? $int(value) : $double(value);
+    }
+    final other = (r as $Value?);
     final evalResult = target!.$value - other!.$value;
 
     if (evalResult is int) {
@@ -380,24 +592,15 @@ class $num<T extends num> implements $Instance {
     throw UnimplementedError();
   }
 
-  static const $Function __negate = $Function(_negate);
-  static $Value? _negate(Runtime runtime, $Value? target, List<$Value?> args) {
-    final evalResult = -target!.$value;
-
-    if (evalResult is int) {
-      return $int(evalResult);
-    }
-
-    if (evalResult is double) {
-      return $double(evalResult);
-    }
-
-    throw UnimplementedError();
-  }
-
   static const $Function __mul = $Function(_mul);
-  static $Value? _mul(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _mul(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value * other!.$value;
 
     if (evalResult is int) {
@@ -412,8 +615,14 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __div = $Function(_div);
-  static $Value? _div(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _div(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value / other!.$value;
 
     if (evalResult is double) {
@@ -423,10 +632,25 @@ class $num<T extends num> implements $Instance {
     throw UnimplementedError();
   }
 
+  static const $Function __truncatediv = $Function(_truncatediv);
+  static $Value? _truncatediv(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) => $int(target!.$value ~/ (r as $Value).$value);
+
   static const $Function __mod = $Function(_mod);
 
-  static $Value? _mod(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _mod(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value % other!.$value;
 
     if (evalResult is int) {
@@ -441,8 +665,14 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __lt = $Function(_lt);
-  static $Value? _lt(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _lt(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value < other!.$value;
 
     if (evalResult is bool) {
@@ -453,8 +683,14 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __gt = $Function(_gt);
-  static $Value? _gt(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _gt(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value > other!.$value;
 
     if (evalResult is bool) {
@@ -465,8 +701,14 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __lteq = $Function(_lteq);
-  static $Value? _lteq(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _lteq(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value <= other!.$value;
 
     if (evalResult is bool) {
@@ -477,8 +719,14 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __gteq = $Function(_gteq);
-  static $Value? _gteq(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _gteq(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     final evalResult = target!.$value >= other!.$value;
 
     if (evalResult is bool) {
@@ -489,7 +737,13 @@ class $num<T extends num> implements $Instance {
   }
 
   static const $Function __toInt = $Function(_toInt);
-  static $Value? _toInt(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _toInt(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as num).toInt();
     return $int(evalResult);
   }
@@ -498,20 +752,35 @@ class $num<T extends num> implements $Instance {
   static $Value? _toDouble(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).toDouble();
     return $double(evalResult);
   }
 
   static const $Function __abs = $Function(_abs);
-  static $Value? _abs(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _abs(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as num).abs();
-    return $num(evalResult);
+    if (evalResult is double) return $double(evalResult);
+    return $int(evalResult as int);
   }
 
   static const $Function __ceil = $Function(_ceil);
-  static $Value? _ceil(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _ceil(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as num).ceil();
     return $int(evalResult);
   }
@@ -520,22 +789,36 @@ class $num<T extends num> implements $Instance {
   static $Value? _compareTo(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value.compareTo(other!.$value);
 
     return $int(evalResult);
   }
 
   static const $Function __floor = $Function(_floor);
-  static $Value? _floor(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _floor(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as num).floor();
     return $int(evalResult);
   }
 
   static const $Function __round = $Function(_round);
-  static $Value? _round(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _round(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as num).round();
     return $int(evalResult);
   }
@@ -544,16 +827,24 @@ class $num<T extends num> implements $Instance {
   static $Value? _truncate(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).truncate();
     return $int(evalResult);
   }
 
   static const $Function __clamp = $Function(_clamp);
-  static $Value? _clamp(Runtime runtime, $Value? target, List<$Value?> args) {
-    final lower = args[0]!.$value as num;
-    final upper = args[1]!.$value as num;
+  static $Value? _clamp(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final lower = (r as $Value?)!.$value as num;
+    final upper = (s as $Value?)!.$value as num;
     final evalResult = (target!.$value as num).clamp(lower, upper);
     if (evalResult is int) {
       return $int(evalResult);
@@ -568,9 +859,11 @@ class $num<T extends num> implements $Instance {
   static $Value? _remainder(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0]!.$value as num;
+    final other = (r as $Value?)!.$value as num;
     final evalResult = (target!.$value as num).remainder(other);
     if (evalResult is int) {
       return $int(evalResult);
@@ -585,9 +878,11 @@ class $num<T extends num> implements $Instance {
   static $Value? _toStringAsFixed(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final fractionDigits = args[0]!.$value as int;
+    final fractionDigits = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as num).toStringAsFixed(fractionDigits);
     return $String(evalResult);
   }
@@ -598,9 +893,11 @@ class $num<T extends num> implements $Instance {
   static $Value? _toStringAsExponential(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final fractionDigits = args[0]?.$value as int?;
+    final fractionDigits = (r as $Value?)?.$value as int?;
     final evalResult = (target!.$value as num).toStringAsExponential(
       fractionDigits,
     );
@@ -613,9 +910,11 @@ class $num<T extends num> implements $Instance {
   static $Value? _toStringAsPrecision(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final precision = args[0]!.$value as int;
+    final precision = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as num).toStringAsPrecision(precision);
     return $String(evalResult);
   }
@@ -624,7 +923,9 @@ class $num<T extends num> implements $Instance {
   static $Value? _ceilToDouble(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).ceilToDouble();
     return $double(evalResult);
@@ -634,7 +935,9 @@ class $num<T extends num> implements $Instance {
   static $Value? _floorToDouble(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).floorToDouble();
     return $double(evalResult);
@@ -644,7 +947,9 @@ class $num<T extends num> implements $Instance {
   static $Value? _roundToDouble(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).roundToDouble();
     return $double(evalResult);
@@ -654,7 +959,9 @@ class $num<T extends num> implements $Instance {
   static $Value? _truncateToDouble(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final evalResult = (target!.$value as num).truncateToDouble();
     return $double(evalResult);
@@ -676,8 +983,16 @@ class $num<T extends num> implements $Instance {
 
 /// dart_eval wrapper for [int]
 class $int extends $num<int> {
-  /// Wrap an [int] in a [$int].
-  $int(super.$value);
+  /// Wrap an [int] in a [$int]. Small integers share canonical instances,
+  /// matching the VM's `identical` behavior for smi-range values.
+  factory $int(int value) =>
+      value >= -128 && value <= 127 ? _cache[value + 128] : $int._(value);
+
+  $int._(super.$value);
+
+  static final List<$int> _cache = [
+    for (var i = -128; i <= 127; i++) $int._(i),
+  ];
 
   static const $declaration = BridgeClassDef(
     BridgeClassType(
@@ -685,7 +1000,28 @@ class $int extends $num<int> {
       $extends: BridgeTypeRef(CoreTypes.num),
       isAbstract: true,
     ),
-    constructors: {},
+    constructors: {
+      'fromEnvironment': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'name',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'defaultValue',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+        isFactory: true,
+      ),
+    },
     methods: {
       'parse': BridgeMethodDef(
         BridgeFunctionDef(
@@ -820,31 +1156,253 @@ class $int extends $num<int> {
         ),
         isStatic: false,
       ),
+      '+': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.int),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              ),
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '-': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.int),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              ),
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '*': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.int),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              ),
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '%': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+          returnTypeDependency: BridgeReturnTypeDependency(
+            paramIndex: 0,
+            cases: [
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.int),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              ),
+              BridgeReturnTypeCase(
+                BridgeTypeRef(CoreTypes.double),
+                BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+              ),
+            ],
+          ),
+        ),
+      ),
+      '/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '~/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '&': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '|': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '^': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '~': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [],
+        ),
+      ),
+      '<<': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'shiftAmount',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '>>': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'shiftAmount',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '>>>': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'shiftAmount',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
     },
-    getters: {},
+    getters: {
+      'isEven': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'isOdd': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'bitLength': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+        ),
+      ),
+      'sign': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+        ),
+      ),
+    },
     setters: {},
     fields: {},
     wrap: true,
   );
 
-  static $int? $parse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
-    final radix = args[1]?.$value as int?;
+  static $int? $parse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
+    final radix = (s as $Value?)?.$value as int?;
     final int result;
 
     try {
       result = int.parse(source, radix: radix);
     } on FormatException catch (e) {
       runtime.$throw($FormatException.wrap(e));
-      return null;
     }
 
     return $int(result);
   }
 
-  static $Value $tryParse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
-    final radix = args[1]?.$value as int?;
+  static $Value $tryParse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
+    final radix = (s as $Value?)?.$value as int?;
 
     final result = int.tryParse(source, radix: radix);
 
@@ -853,6 +1411,21 @@ class $int extends $num<int> {
     }
 
     return $int(result);
+  }
+
+  /// Wrapper for the [int.fromEnvironment] constructor
+  static $Value? $fromEnvironment(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return $int(
+      int.fromEnvironment(
+        (r as $Value?)!.$value,
+        defaultValue: (s as $Value?)?.$value ?? 0,
+      ),
+    );
   }
 
   @override
@@ -870,31 +1443,35 @@ class $int extends $num<int> {
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case 'toRadixString':
-        return __toRadixString;
+        return $Closure(__toRadixString.func, this);
       case '|':
-        return __bitwiseOr;
+        return $Closure(__bitwiseOr.func, this);
       case '&':
-        return __bitwiseAnd;
+        return $Closure(__bitwiseAnd.func, this);
       case '<<':
-        return __shiftLeft;
+        return $Closure(__shiftLeft.func, this);
       case '>>':
-        return __shiftRight;
+        return $Closure(__shiftRight.func, this);
+      case '>>>':
+        return $Closure(__unsignedShiftRight.func, this);
       case '^':
-        return __bitwiseXor;
+        return $Closure(__bitwiseXor.func, this);
+      case '~':
+        return $Closure(__bitwiseNot.func, this);
       case '~/':
-        return __truncatediv;
+        return $Closure(__truncatediv.func, this);
       case 'abs':
-        return __absInt;
+        return $Closure(__absInt.func, this);
       case 'gcd':
-        return __gcd;
+        return $Closure(__gcd.func, this);
       case 'modPow':
-        return __modPow;
+        return $Closure(__modPow.func, this);
       case 'modInverse':
-        return __modInverse;
+        return $Closure(__modInverse.func, this);
       case 'toSigned':
-        return __toSigned;
+        return $Closure(__toSigned.func, this);
       case 'toUnsigned':
-        return __toUnsigned;
+        return $Closure(__toUnsigned.func, this);
       case 'isEven':
         return $bool($value.isEven);
       case 'isOdd':
@@ -912,9 +1489,11 @@ class $int extends $num<int> {
   static $Value? _toRadixString(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final radix = args[0];
+    final radix = (r as $Value?);
     final evalResult = (target!.$value as int).toRadixString(radix!.$value);
 
     return $String(evalResult);
@@ -924,9 +1503,11 @@ class $int extends $num<int> {
   static $Value? _bitwiseOr(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value | other!.$value;
 
     if (evalResult is int) {
@@ -940,9 +1521,11 @@ class $int extends $num<int> {
   static $Value? _bitwiseAnd(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value & other!.$value;
 
     if (evalResult is int) {
@@ -956,9 +1539,11 @@ class $int extends $num<int> {
   static $Value? _shiftLeft(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value << other!.$value;
 
     if (evalResult is int) {
@@ -972,10 +1557,31 @@ class $int extends $num<int> {
   static $Value? _shiftRight(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value >> other!.$value;
+
+    if (evalResult is int) {
+      return $int(evalResult);
+    }
+
+    throw UnimplementedError();
+  }
+
+  static const $Function __unsignedShiftRight = $Function(_unsignedShiftRight);
+
+  static $Value? _unsignedShiftRight(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
+    final evalResult = target!.$value >>> other!.$value;
 
     if (evalResult is int) {
       return $int(evalResult);
@@ -989,9 +1595,11 @@ class $int extends $num<int> {
   static $Value? _bitwiseXor(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value ^ other!.$value;
 
     if (evalResult is int) {
@@ -1001,35 +1609,67 @@ class $int extends $num<int> {
     throw UnimplementedError();
   }
 
+  static const $Function __bitwiseNot = $Function(_bitwiseNot);
+
+  static $Value? _bitwiseNot(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return $int(~(target!.$value as int));
+  }
+
   static const __truncatediv = $Function(_truncatediv);
   static $Value? _truncatediv(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0];
+    final other = (r as $Value?);
     final evalResult = target!.$value ~/ other!.$value;
 
     return $int(evalResult);
   }
 
   static const $Function __absInt = $Function(_absInt);
-  static $Value? _absInt(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _absInt(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final evalResult = (target!.$value as int).abs();
     return $int(evalResult);
   }
 
   static const $Function __gcd = $Function(_gcd);
-  static $Value? _gcd(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0]!.$value as int;
+  static $Value? _gcd(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as int).gcd(other);
     return $int(evalResult);
   }
 
   static const $Function __modPow = $Function(_modPow);
-  static $Value? _modPow(Runtime runtime, $Value? target, List<$Value?> args) {
-    final exponent = args[0]!.$value as int;
-    final modulus = args[1]!.$value as int;
+  static $Value? _modPow(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final exponent = (r as $Value?)!.$value as int;
+    final modulus = (s as $Value?)!.$value as int;
     final evalResult = (target!.$value as int).modPow(exponent, modulus);
     return $int(evalResult);
   }
@@ -1038,9 +1678,11 @@ class $int extends $num<int> {
   static $Value? _modInverse(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final modulus = args[0]!.$value as int;
+    final modulus = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as int).modInverse(modulus);
     return $int(evalResult);
   }
@@ -1049,9 +1691,11 @@ class $int extends $num<int> {
   static $Value? _toSigned(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final width = args[0]!.$value as int;
+    final width = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as int).toSigned(width);
     return $int(evalResult);
   }
@@ -1060,9 +1704,11 @@ class $int extends $num<int> {
   static $Value? _toUnsigned(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final width = args[0]!.$value as int;
+    final width = (r as $Value?)!.$value as int;
     final evalResult = (target!.$value as int).toUnsigned(width);
     return $int(evalResult);
   }
@@ -1120,6 +1766,84 @@ class $double extends $num<double> {
         ),
         isStatic: true,
       ),
+      'abs': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [],
+        ),
+      ),
+      '+': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '-': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '*': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '%': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.double)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '~/': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.num)),
+              false,
+            ),
+          ],
+        ),
+      ),
     },
     getters: {
       'nan': BridgeMethodDef(
@@ -1149,47 +1873,49 @@ class $double extends $num<double> {
     wrap: true,
   );
 
-  static $Value? $nan(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? $nan(Runtime runtime, Object? r, Object? s, Object? c) {
     return $double(double.nan);
   }
 
-  static $Value? $infinity(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
+  static $Value? $infinity(Runtime runtime, Object? r, Object? s, Object? c) {
     return $double(double.infinity);
   }
 
   static $Value? $negativeInfinity(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $double(double.negativeInfinity);
   }
 
-  static $double? $parse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
-    final onError = args[1] as EvalCallable?;
+  static $double? $parse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
+    final onError = s as EvalCallable?;
     final double result;
     try {
       result = double.parse(source);
     } on FormatException catch (e) {
       if (onError != null) {
-        final errorResult = onError.call(runtime, null, [$String(source)]);
+        final errorResult = onError.call(
+          runtime,
+          null,
+          $String(source),
+          null,
+          1,
+        );
         if (errorResult != null) {
           return errorResult as $double?;
         }
       }
       runtime.$throw($FormatException.wrap(e));
-      return null;
     }
     return $double(result);
   }
 
-  static $Value $tryParse(Runtime runtime, $Value? target, List<$Value?> args) {
-    final source = args[0]!.$value as String;
+  static $Value $tryParse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final source = (r as $Value).$value as String;
     final result = double.tryParse(source);
     if (result == null) {
       return $null();

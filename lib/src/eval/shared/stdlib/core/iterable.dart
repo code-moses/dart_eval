@@ -1,5 +1,35 @@
 part of 'collection.dart';
 
+/// SDK type filtering uses guest runtime types rather than erased host types.
+$Value iterableWhereType(
+  Runtime runtime,
+  $Value? target,
+  Object? r,
+  Object? s,
+  Object? c,
+) {
+  final arguments = runtime.bridgeCallTypeArguments;
+  final elementType = arguments.isEmpty
+      ? runtime.lookupType(CoreTypes.dynamic)
+      : arguments[0];
+  final resultType = runtime.internParameterizedType(CoreTypes.iterable, [
+    elementType,
+  ]);
+  final source = target!.$value as Iterable;
+  Iterable<$Value?> filtered() sync* {
+    for (final element in source) {
+      final value = TypedInterop.boxExternal(element, runtime: runtime);
+      if (runtime.isTypedValueType(value, elementType)) yield value;
+    }
+  }
+
+  return $Iterable.wrap(
+    filtered(),
+    runtime: runtime,
+    runtimeTypeId: resultType,
+  );
+}
+
 /// dart_eval bimodal wrapper for [Iterable]
 class $Iterable<E> implements Iterable<E>, $Instance {
   /// Configure the [$Iterable] wrapper for use in a [Runtime]
@@ -8,34 +38,34 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   }
 
   static void configureForRuntime(Runtime runtime) {
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'Iterable.generate',
-      __$Iterable$generate.call,
+      _$Iterable$generate,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'Iterable.empty',
-      __$Iterable$empty.call,
+      _$Iterable$empty,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'Iterable.castFrom',
-      __$static$method$castFrom.call,
+      _$static$method$castFrom,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'Iterable.iterableToShortString',
-      __$static$method$iterableToShortString.call,
+      _$static$method$iterableToShortString,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'Iterable.iterableToFullString',
-      __$static$method$iterableToFullString.call,
+      _$static$method$iterableToFullString,
       isBridge: false,
     );
   }
@@ -57,7 +87,11 @@ class $Iterable<E> implements Iterable<E>, $Instance {
       ),
       'generate': BridgeConstructorDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation($type),
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.iterable, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
           params: [
             BridgeParameter(
               'count',
@@ -83,7 +117,11 @@ class $Iterable<E> implements Iterable<E>, $Instance {
       ),
       'empty': BridgeConstructorDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation($type),
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.iterable, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
           params: [],
           namedParams: [],
           generics: {'E': BridgeGenericParam()},
@@ -93,6 +131,13 @@ class $Iterable<E> implements Iterable<E>, $Instance {
     },
     fields: {},
     methods: {
+      'toString': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+        isStatic: false,
+      ),
       'castFrom': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
@@ -240,7 +285,18 @@ class $Iterable<E> implements Iterable<E>, $Instance {
             BridgeParameter(
               'toElement',
               BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.function, []),
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(BridgeTypeRef.ref('T', [])),
+                    params: [
+                      BridgeParameter(
+                        'element',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('E', [])),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
                 nullable: false,
               ),
               false,
@@ -786,13 +842,77 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   );
 
   /// Wrap an [Iterable] in an [$Iterable]
-  $Iterable.wrap(this.$value);
+  $Iterable.wrap(this.$value, {int? runtimeTypeId, Runtime? runtime})
+    : _runtimeTypeId = runtimeTypeId,
+      _runtime = runtime,
+      _hasListType = false;
+
+  $Iterable._listView(this.$value, {int? runtimeTypeId, Runtime? runtime})
+    : _runtimeTypeId = runtimeTypeId,
+      _runtime = runtime,
+      _hasListType = true;
+
+  final int? _runtimeTypeId;
+  final Runtime? _runtime;
+  final bool _hasListType;
+
+  static $Value? _boxElement(Runtime runtime, $Value target, Object? value) {
+    final ownerType = target.$getRuntimeType(runtime);
+    final elementType = runtime.runtimeTypeArgumentAt(ownerType, 0);
+    final boxed = TypedInterop.boxExternal(
+      value,
+      runtime: runtime,
+      runtimeTypeId: elementType,
+    );
+    if (elementType != null) {
+      runtime.assertTypedTypeArgument(boxed, ownerType, 0);
+    }
+    return boxed;
+  }
+
+  static Iterable<$Value?> _boxedValues(Runtime runtime, $Value target) =>
+      (target.$value as Iterable).map(
+        (value) => _boxElement(runtime, target, value),
+      );
+
+  static $Iterable _elementView(
+    Runtime runtime,
+    $Value target,
+    Iterable values,
+  ) {
+    final elementType = runtime.runtimeTypeArgumentAt(
+      target.$getRuntimeType(runtime),
+      0,
+    );
+    return $Iterable.wrap(
+      values,
+      runtime: runtime,
+      runtimeTypeId: elementType == null
+          ? null
+          : runtime.internParameterizedType(CoreTypes.iterable, [elementType]),
+    );
+  }
 
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case 'iterator':
-        return $Iterator.wrap($value.iterator);
+        final iterator = $Iterator.wrap(_boxedValues(runtime, this).iterator);
+        final elementType = runtime.runtimeTypeArgumentAt(
+          $getRuntimeType(runtime),
+          0,
+        );
+        return elementType == null
+            ? iterator
+            : TypedInterop.annotateBridgeType(
+                iterator,
+                runtime,
+                runtime.internParameterizedType(CoreTypes.iterator, [
+                  elementType,
+                ]),
+              );
+      case 'toString':
+        return $Closure(__toString.func, this);
       case 'length':
         return $int($value.length);
       case 'isEmpty':
@@ -800,64 +920,66 @@ class $Iterable<E> implements Iterable<E>, $Instance {
       case 'isNotEmpty':
         return $bool($value.isNotEmpty);
       case 'first':
-        return $value.first as $Value?;
+        return _boxElement(runtime, this, $value.first);
       case 'last':
-        return $value.last as $Value?;
+        return _boxElement(runtime, this, $value.last);
       case 'single':
-        return $value.single as $Value?;
+        return _boxElement(runtime, this, $value.single);
       case 'cast':
-        return __$cast;
+        return $Closure(__$cast.func, this);
       case 'followedBy':
-        return __$followedBy;
+        return $Closure(__$followedBy.func, this);
       case 'map':
-        return __$map;
+        return $Closure(__$map.func, this);
       case 'where':
-        return __$where;
+        return $Closure(__$where.func, this);
       case 'whereType':
-        return __$whereType;
+        return $Closure(__$whereType.func, this);
       case 'expand':
-        return __$expand;
+        return $Closure(__$expand.func, this);
       case 'contains':
-        return __$contains;
+        return $Closure(__$contains.func, this);
       case 'forEach':
-        return __$forEach;
+        return $Closure(__$forEach.func, this);
       case 'reduce':
-        return __$reduce;
+        return $Closure(__$reduce.func, this);
       case 'fold':
-        return __$fold;
+        return $Closure(__$fold.func, this);
       case 'every':
-        return __$every;
+        return $Closure(__$every.func, this);
       case 'join':
-        return __$join;
+        return $Closure(__$join.func, this);
       case 'any':
-        return __$any;
+        return $Closure(__$any.func, this);
       case 'toList':
-        return __$toList;
+        return $Closure(__$toList.func, this);
       case 'toSet':
-        return __$toSet;
+        return $Closure(__$toSet.func, this);
       case 'take':
-        return __$take;
+        return $Closure(__$take.func, this);
       case 'takeWhile':
-        return __$takeWhile;
+        return $Closure(__$takeWhile.func, this);
       case 'skip':
-        return __$skip;
+        return $Closure(__$skip.func, this);
       case 'skipWhile':
-        return __$skipWhile;
+        return $Closure(__$skipWhile.func, this);
       case 'firstWhere':
-        return __$firstWhere;
+        return $Closure(__$firstWhere.func, this);
       case 'lastWhere':
-        return __$lastWhere;
+        return $Closure(__$lastWhere.func, this);
       case 'singleWhere':
-        return __$singleWhere;
+        return $Closure(__$singleWhere.func, this);
       case 'elementAt':
-        return __$elementAt;
+        return $Closure(__$elementAt.func, this);
       default:
         return _superclass.$getProperty(runtime, identifier);
     }
   }
 
   @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
+  int $getRuntimeType(Runtime runtime) => _runtimeTypeId == null
+      ? runtime.lookupType($type.spec!)
+      : runtime.importRuntimeType(_runtime ?? runtime, _runtimeTypeId);
 
   @override
   Iterable<E> get $reified => $value;
@@ -896,11 +1018,39 @@ class $Iterable<E> implements Iterable<E>, $Instance {
 
   @override
   Iterable<R> cast<R>() => $value.cast();
+  static const __toString = $Function(_toString);
+
+  static $Value? _toString(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return collectionToString(runtime, (target as $Iterable).$value, '(', ')');
+  }
+
   static const __$cast = $Function(_$cast);
-  static $Value? _$cast(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
+  static $Value? _$cast(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
     final $result = $this.cast();
-    return $Iterable.wrap($result);
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final elementType = typeArguments.isEmpty
+        ? runtime.lookupType(CoreTypes.dynamic)
+        : typeArguments.first;
+    return $Iterable.wrap(
+      $result,
+      runtime: runtime,
+      runtimeTypeId: runtime.internParameterizedType(CoreTypes.iterable, [
+        elementType,
+      ]),
+    );
   }
 
   @override
@@ -909,35 +1059,63 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$followedBy(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final other = args[0]?.$value as Iterable;
+    final $this = _boxedValues(runtime, target!);
+    final other = _boxedValues(runtime, r as $Value);
     final $result = $this.followedBy(other);
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
   Iterable<T> map<T>(T Function(E e) toElement) => $value.map(toElement);
   static const __$map = $Function(_$map);
-  static $Value? _$map(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final toElement = args[0] as EvalCallable;
-    final $result = $this.map((e) => toElement.call(runtime, null, [e]));
-    return $Iterable.wrap($result);
+  static $Value? _$map(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final toElement = TypedInterop.nonGenericCallable(r);
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    // Inferred calls can omit bridge type arguments. The callback still
+    // carries its return type, including captured generic substitutions.
+    final elementType = typeArguments.isEmpty
+        ? runtime.typedCallbackReturnType(toElement)
+        : typeArguments[0];
+    final resultType = elementType == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.iterable, [elementType]);
+    final $result = $this.map((e) {
+      final value = toElement.call(runtime, null, e, null, 1);
+      if (resultType != null) {
+        runtime.assertTypedTypeArgument(value, resultType, 0);
+      }
+      return value;
+    });
+    return $Iterable.wrap($result, runtime: runtime, runtimeTypeId: resultType);
   }
 
   @override
   Iterable<E> where(bool Function(E element) test) => $value.where(test);
   static const __$where = $Function(_$where);
-  static $Value? _$where(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
+  static $Value? _$where(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
     final $result = $this.where(
-      (element) =>
-          test.call(runtime, null, [element as $Value?])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
     );
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
@@ -946,25 +1124,48 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$whereType(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final $result = $this.whereType();
-    return $Iterable.wrap($result);
+    return iterableWhereType(runtime, target, r, s, c);
   }
 
   @override
   Iterable<T> expand<T>(Iterable<T> Function(E element) toElements) =>
       $value.expand(toElements);
   static const __$expand = $Function(_$expand);
-  static $Value? _$expand(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final toElements = args[0] as EvalCallable;
-    final $result = $this.expand(
-      (element) =>
-          toElements.call(runtime, null, [element])!.$value as Iterable,
-    );
-    return $Iterable.wrap($result);
+  static $Value? _$expand(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final toElements = TypedInterop.nonGenericCallable(r);
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final elementType = typeArguments.isEmpty
+        ? (() {
+            final returnType = runtime.typedCallbackReturnType(toElements);
+            return returnType == null
+                ? null
+                : runtime.runtimeTypeArgumentAt(returnType, 0);
+          })()
+        : typeArguments[0];
+    final resultType = elementType == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.iterable, [elementType]);
+    final $result = $this.expand((element) {
+      final expanded = toElements.call(runtime, null, element, null, 1)!;
+      final values = _boxedValues(runtime, expanded);
+      if (resultType == null) return values;
+      return values.map((value) {
+        runtime.assertTypedTypeArgument(value, resultType, 0);
+        return value;
+      });
+    });
+    return $Iterable.wrap($result, runtime: runtime, runtimeTypeId: resultType);
   }
 
   @override
@@ -973,10 +1174,12 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$contains(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final element = args[0];
+    final $this = _boxedValues(runtime, target!);
+    final element = (r as $Value?);
     final $result = $this.contains(element);
     return $bool($result);
   }
@@ -987,12 +1190,14 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$forEach(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final action = args[0] as EvalCallable;
+    final $this = _boxedValues(runtime, target!);
+    final action = (r as $Value?) as EvalCallable;
     for (var element in $this) {
-      action.call(runtime, null, [element]);
+      action.call(runtime, null, element, null, 1);
     }
     return null;
   }
@@ -1000,11 +1205,17 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   @override
   E reduce(E Function(E value, E element) combine) => $value.reduce(combine);
   static const __$reduce = $Function(_$reduce);
-  static $Value? _$reduce(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final combine = args[0] as EvalCallable;
+  static $Value? _$reduce(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final combine = (r as $Value?) as EvalCallable;
     final $result = $this.reduce(
-      (value, element) => combine.call(runtime, null, [value, element]),
+      (value, element) => combine.call(runtime, null, value, element, 2),
     );
     return $result;
   }
@@ -1013,14 +1224,20 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   T fold<T>(T initialValue, T Function(T previousValue, E element) combine) =>
       $value.fold(initialValue, combine);
   static const __$fold = $Function(_$fold);
-  static $Value? _$fold(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final initialValue = args[0];
-    final combine = args[1] as EvalCallable;
+  static $Value? _$fold(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final initialValue = (r as $Value?);
+    final combine = (s as $Value?) as EvalCallable;
     final $result = $this.fold(
       initialValue,
       (previousValue, element) =>
-          combine.call(runtime, null, [previousValue, element]),
+          combine.call(runtime, null, previousValue, element, 2),
     );
     return $result;
   }
@@ -1028,11 +1245,17 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   @override
   bool every(bool Function(E element) test) => $value.every(test);
   static const __$every = $Function(_$every);
-  static $Value? _$every(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
+  static $Value? _$every(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
     final $result = $this.every(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
     );
     return $bool($result);
   }
@@ -1040,9 +1263,15 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   @override
   String join([String separator = ""]) => $value.join(separator);
   static const __$join = $Function(_$join);
-  static $Value? _$join(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final separator = args[0]?.$value as String? ?? "";
+  static $Value? _$join(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final separator = (r as $Value?)?.$value as String? ?? "";
     final $result = $this
         .map((v) => v is $Value ? runtime.valueToString(v) : v)
         .join(separator);
@@ -1052,11 +1281,17 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   @override
   bool any(bool Function(E element) test) => $value.any(test);
   static const __$any = $Function(_$any);
-  static $Value? _$any(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
+  static $Value? _$any(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
     final $result = $this.any(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
     );
     return $bool($result);
   }
@@ -1064,30 +1299,77 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   @override
   List<E> toList({bool growable = true}) => $value.toList(growable: growable);
   static const __$toList = $Function(_$toList);
-  static $Value? _$toList(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final growable = args[0]?.$value as bool? ?? true;
+  static $Value? _$toList(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final growable = (r as $Value?)?.$value as bool? ?? true;
     final $result = $this.toList(growable: growable);
-    return $List.wrap($result);
+    if (target is $Iterable && target._hasListType) {
+      return $List.wrap(
+        $result,
+        isolateGrowable: growable,
+        runtime: target._runtime,
+        runtimeTypeId: target._runtimeTypeId,
+      );
+    }
+    final elementType = runtime.runtimeTypeArgumentAt(
+      target.$getRuntimeType(runtime),
+      0,
+    );
+    return $List.wrap(
+      $result,
+      runtime: runtime,
+      runtimeTypeId: elementType == null
+          ? null
+          : runtime.internParameterizedType(CoreTypes.list, [elementType]),
+      isolateGrowable: growable,
+    );
   }
 
   @override
   Set<E> toSet() => $value.toSet();
   static const __$toSet = $Function(_$toSet);
-  static $Value? _$toSet(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final $result = $this.toList();
-    return $List.wrap($result);
+  static $Value? _$toSet(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final elementType = runtime.runtimeTypeArgumentAt(
+      target.$getRuntimeType(runtime),
+      0,
+    );
+    final $result = TypedCollections.newSet(runtime)..addAll($this);
+    return $Set.wrap(
+      $result,
+      runtime: runtime,
+      runtimeTypeId: elementType == null
+          ? null
+          : runtime.internParameterizedType(CoreTypes.set, [elementType]),
+    );
   }
 
   @override
   Iterable<E> take(int count) => $value.take(count);
   static const __$take = $Function(_$take);
-  static $Value? _$take(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final count = args[0]?.$value as int;
+  static $Value? _$take(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final count = (r as $Value?)?.$value as int;
     final $result = $this.take(count);
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
@@ -1096,24 +1378,32 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$takeWhile(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
     final $result = $this.takeWhile(
-      (value) => test.call(runtime, null, [value])!.$value as bool,
+      (value) => test.call(runtime, null, value, null, 1)!.$value as bool,
     );
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
   Iterable<E> skip(int count) => $value.skip(count);
   static const __$skip = $Function(_$skip);
-  static $Value? _$skip(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as Iterable;
-    final count = args[0]?.$value as int;
+  static $Value? _$skip(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $this = _boxedValues(runtime, target!);
+    final count = (r as $Value?)?.$value as int;
     final $result = $this.skip(count);
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
@@ -1122,14 +1412,16 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$skipWhile(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
     final $result = $this.skipWhile(
-      (value) => test.call(runtime, null, [value])!.$value as bool,
+      (value) => test.call(runtime, null, value, null, 1)!.$value as bool,
     );
-    return $Iterable.wrap($result);
+    return _elementView(runtime, target, $result);
   }
 
   @override
@@ -1139,14 +1431,18 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$firstWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
-    final orElse = args[1] as EvalCallable?;
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
+    final orElse = (s as $Value?) as EvalCallable?;
     final $result = $this.firstWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
-      orElse: orElse == null ? null : () => orElse.call(runtime, null, [])!,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
+      orElse: orElse == null
+          ? null
+          : () => orElse.call(runtime, null, null, null, 0)!,
     );
     return $result;
   }
@@ -1158,14 +1454,18 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$lastWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
-    final orElse = args[1] as EvalCallable?;
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
+    final orElse = (s as $Value?) as EvalCallable?;
     final $result = $this.lastWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
-      orElse: orElse == null ? null : () => orElse.call(runtime, null, [])!,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
+      orElse: orElse == null
+          ? null
+          : () => orElse.call(runtime, null, null, null, 0)!,
     );
     return $result;
   }
@@ -1177,14 +1477,18 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$singleWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final test = args[0] as EvalCallable;
-    final orElse = args[1] as EvalCallable?;
+    final $this = _boxedValues(runtime, target!);
+    final test = (r as $Value?) as EvalCallable;
+    final orElse = (s as $Value?) as EvalCallable?;
     final $result = $this.singleWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
-      orElse: orElse == null ? null : () => orElse.call(runtime, null, [])!,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
+      orElse: orElse == null
+          ? null
+          : () => orElse.call(runtime, null, null, null, 0)!,
     );
     return $result;
   }
@@ -1195,36 +1499,49 @@ class $Iterable<E> implements Iterable<E>, $Instance {
   static $Value? _$elementAt(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as Iterable;
-    final index = args[0]?.$value as int;
+    final $this = _boxedValues(runtime, target!);
+    final index = (r as $Value?)?.$value as int;
     final $result = $this.elementAt(index);
     return $result;
   }
 
-  static const __$static$method$castFrom = $Function(_$static$method$castFrom);
   static $Value? _$static$method$castFrom(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final source = (args[0]?.$reified as Iterable).cast();
+    final source = ((r as $Value?)?.$reified as Iterable).cast();
     final $result = Iterable.castFrom(source);
-    return $Iterable.wrap($result);
+    final returnTypeId = runtime.bridgeCallReturnTypeId;
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final runtimeTypeId =
+        returnTypeId ??
+        runtime.internParameterizedType(CoreTypes.iterable, [
+          typeArguments.length >= 2
+              ? typeArguments[1]
+              : runtime.lookupType(CoreTypes.dynamic),
+        ]);
+    return $Iterable.wrap(
+      $result,
+      runtime: runtime,
+      runtimeTypeId: runtimeTypeId,
+    );
   }
 
-  static const __$static$method$iterableToShortString = $Function(
-    _$static$method$iterableToShortString,
-  );
   static $Value? _$static$method$iterableToShortString(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final iterable = (args[0]?.$reified as Iterable).cast();
-    final leftDelimiter = args[1]?.$value as String? ?? '(';
-    final rightDelimiter = args[2]?.$value as String? ?? ')';
+    final iterable = ((r as $Value?)?.$reified as Iterable).cast();
+    final leftDelimiter = (s as $Value?)?.$value as String? ?? '(';
+    final rightDelimiter = (c as $Value?)?.$value as String? ?? ')';
     final $result = Iterable.iterableToShortString(
       iterable,
       leftDelimiter,
@@ -1233,17 +1550,15 @@ class $Iterable<E> implements Iterable<E>, $Instance {
     return $String($result);
   }
 
-  static const __$static$method$iterableToFullString = $Function(
-    _$static$method$iterableToFullString,
-  );
   static $Value? _$static$method$iterableToFullString(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final iterable = (args[0]?.$reified as Iterable).cast();
-    final leftDelimiter = args[1]?.$value as String? ?? '(';
-    final rightDelimiter = args[2]?.$value as String? ?? ')';
+    final iterable = ((r as $Value?)?.$reified as Iterable).cast();
+    final leftDelimiter = (s as $Value?)?.$value as String? ?? '(';
+    final rightDelimiter = (c as $Value?)?.$value as String? ?? ')';
     final $result = Iterable.iterableToFullString(
       iterable,
       leftDelimiter,
@@ -1252,30 +1567,40 @@ class $Iterable<E> implements Iterable<E>, $Instance {
     return $String($result);
   }
 
-  static const __$Iterable$generate = $Function(_$Iterable$generate);
   static $Value? _$Iterable$generate(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final count = args[0]?.$value as int;
+    final count = (r as $Value?)?.$value as int;
     final generator =
-        args[1] as EvalFunction? ??
-        $Function((runtime, target, args) => args[0]);
+        s as EvalFunction? ??
+        $Function((runtime, target, r, s, c) => (r as $Value?));
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
     return $Iterable.wrap(
-      Iterable.generate(
-        count,
-        (index) => generator.call(runtime, null, [$int(index)]),
-      ),
+      Iterable.generate(count, (index) {
+        final value = generator.call(runtime, null, $int(index), null, 1);
+        if (runtimeTypeId != null) {
+          runtime.assertTypedTypeArgument(value, runtimeTypeId, 0);
+        }
+        return value;
+      }),
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
     );
   }
 
-  static const __$Iterable$empty = $Function(_$Iterable$empty);
   static $Value? _$Iterable$empty(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    return $Iterable.wrap(Iterable.empty());
+    return $Iterable.wrap(
+      Iterable.empty(),
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
   }
 }

@@ -3,10 +3,35 @@ part of 'collection.dart';
 /// dart_eval bimodal wrapper for [Set]
 class $Set<E> implements Set<E>, $Instance {
   /// Wrap a [Set] in a [$Set]
-  $Set.wrap(this.$value);
+  $Set.wrap(
+    this.$value, {
+    int? runtimeTypeId,
+    Runtime? runtime,
+    this.isolateIdentity = false,
+    int? castSourceRuntimeTypeId,
+  }) : _runtimeTypeId = runtimeTypeId,
+       _castSourceRuntimeTypeId = castSourceRuntimeTypeId,
+       _runtime = runtime;
+
+  final int? _runtimeTypeId;
+  final int? _castSourceRuntimeTypeId;
+  final Runtime? _runtime;
+  final bool isolateIdentity;
+
+  // The translated owner descriptor id is stable per (wrapper, runtime) pair;
+  // keep the last translation instead of importing on every element write.
+  Runtime? _checkRuntime;
+  int _checkOwnerType = -1;
 
   static void configureForRuntime(Runtime runtime) {
-    return runtime.registerBridgeFunc('dart:core', 'Set.from', __$Set$from);
+    runtime.registerBridgeFuncRegisters('dart:core', 'Set.', __$Set$new);
+    runtime.registerBridgeFuncRegisters(
+      'dart:core',
+      'Set.identity',
+      __$Set$identity,
+    );
+    runtime.registerBridgeFuncRegisters('dart:core', 'Set.from', __$Set$from);
+    runtime.registerBridgeFuncRegisters('dart:core', 'Set.of', __$Set$of);
   }
 
   static const $type = BridgeTypeRef(CoreTypes.set);
@@ -20,9 +45,60 @@ class $Set<E> implements Set<E>, $Instance {
       generics: {'E': BridgeGenericParam()},
     ),
     constructors: {
+      '': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.set, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
+          params: [],
+          generics: {'E': BridgeGenericParam()},
+        ),
+        isFactory: true,
+      ),
+      'identity': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.set, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
+          params: [],
+          generics: {'E': BridgeGenericParam()},
+        ),
+        isFactory: true,
+      ),
       'from': BridgeConstructorDef(
         BridgeFunctionDef(
-          returns: BridgeTypeAnnotation($type),
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.set, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
+          params: [
+            BridgeParameter(
+              'elements',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.iterable, [
+                  BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+                ]),
+                nullable: false,
+              ),
+              false,
+            ),
+          ],
+          generics: {'E': BridgeGenericParam()},
+        ),
+        isFactory: true,
+      ),
+      'of': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.set, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+            ]),
+          ),
           params: [
             BridgeParameter(
               'elements',
@@ -41,6 +117,13 @@ class $Set<E> implements Set<E>, $Instance {
       ),
     },
     methods: {
+      'toString': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+        isStatic: false,
+      ),
       // Most methods are inherited from Iterable, so we don't need to
       // redefine them here.
       'add': BridgeMethodDef(
@@ -89,6 +172,26 @@ class $Set<E> implements Set<E>, $Instance {
         ),
         isStatic: false,
       ),
+      'containsAll': BridgeMethodDef(
+        BridgeFunctionDef(
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.iterable, [
+                  BridgeTypeAnnotation(
+                    BridgeTypeRef(CoreTypes.object),
+                    nullable: true,
+                  ),
+                ]),
+              ),
+              false,
+            ),
+          ],
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+        isStatic: false,
+      ),
       'remove': BridgeMethodDef(
         BridgeFunctionDef(
           params: [
@@ -101,13 +204,69 @@ class $Set<E> implements Set<E>, $Instance {
               false,
             ),
           ],
-          returns: BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
         ),
         isStatic: false,
       ),
       'clear': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
+        ),
+        isStatic: false,
+      ),
+      'removeWhere': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
+          params: [
+            BridgeParameter(
+              'test',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.bool),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'element',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              false,
+            ),
+          ],
+        ),
+        isStatic: false,
+      ),
+      'retainWhere': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
+          params: [
+            BridgeParameter(
+              'test',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.bool),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'element',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              false,
+            ),
+          ],
         ),
         isStatic: false,
       ),
@@ -224,6 +383,17 @@ class $Set<E> implements Set<E>, $Instance {
         ),
         isStatic: false,
       ),
+      'cast': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.set, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('R')),
+            ]),
+          ),
+          generics: {'R': BridgeGenericParam()},
+        ),
+        isStatic: false,
+      ),
     },
     getters: {},
     setters: {},
@@ -231,42 +401,109 @@ class $Set<E> implements Set<E>, $Instance {
     wrap: true,
   );
 
-  static $Value? __$Set$from(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final other = args[0]?.$value as Set;
+  static $Value? __$Set$new(Runtime runtime, Object? r, Object? s, Object? c) {
+    return $Set<Object?>.wrap(
+      TypedCollections.newSet(runtime),
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
+  }
 
-    return $Set.wrap(Set.from(other));
+  static $Value? __$Set$identity(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return $Set<Object?>.wrap(
+      LinkedHashSet<Object?>.identity(),
+      isolateIdentity: true,
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
+  }
+
+  static $Value? __$Set$from(Runtime runtime, Object? r, Object? s, Object? c) {
+    final other = (r as $Value?)?.$value as Iterable;
+    final wrapper = $Set<Object?>.wrap(
+      TypedCollections.newSet(runtime),
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
+    for (final element in other) {
+      final boxed = TypedInterop.boxExternal(element, runtime: runtime);
+      wrapper._checkElement(runtime, boxed);
+      wrapper.$value.add(boxed);
+    }
+    return wrapper;
+  }
+
+  static $Value? __$Set$of(Runtime runtime, Object? r, Object? s, Object? c) {
+    final other = (r as $Value?)?.$value as Iterable;
+    final wrapper = $Set<Object?>.wrap(
+      TypedCollections.newSet(runtime),
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
+    for (final element in other) {
+      wrapper._checkElement(runtime, element);
+      wrapper.$value.add(element);
+    }
+    return wrapper;
   }
 
   @override
   final Set<E> $value;
 
-  late final $Instance _superclass = $Iterable.wrap($value);
+  late final $Instance _superclass = $Iterable.wrap(
+    $value,
+    runtime: _runtime,
+    runtimeTypeId: _iterableRuntimeTypeId(),
+  );
+
+  int? _iterableRuntimeTypeId() {
+    final runtime = _runtime;
+    if (runtime == null) return null;
+    final elementType = runtime.runtimeTypeArgumentAt(
+      $getRuntimeType(runtime),
+      0,
+    );
+    return elementType == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.iterable, [elementType]);
+  }
 
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
+      case 'toString':
+        return $Closure(__toString.func, this);
       case 'add':
-        return __add;
+        return $Closure(__add.func, this);
       case 'addAll':
-        return __addAll;
+        return $Closure(__addAll.func, this);
       case 'contains':
-        return __contains;
+        return $Closure(__contains.func, this);
+      case 'containsAll':
+        return $Closure(__containsAll.func, this);
       case 'remove':
-        return __remove;
+        return $Closure(__remove.func, this);
       case 'clear':
-        return __clear;
+        return $Closure(__clear.func, this);
+      case 'removeWhere':
+        return $Closure(__$removeWhere.func, this);
+      case 'retainWhere':
+        return $Closure(__$retainWhere.func, this);
       case 'lookup':
-        return __lookup;
+        return $Closure(__lookup.func, this);
       case 'intersection':
-        return __intersection;
+        return $Closure(__intersection.func, this);
       case 'union':
-        return __union;
+        return $Closure(__union.func, this);
       case 'difference':
-        return __difference;
+        return $Closure(__difference.func, this);
+      case 'cast':
+        return $Closure(__cast.func, this);
     }
     return _superclass.$getProperty(runtime, identifier);
   }
@@ -276,19 +513,81 @@ class $Set<E> implements Set<E>, $Instance {
     return _superclass.$setProperty(runtime, identifier, value);
   }
 
+  static const $Function __toString = $Function(_toString);
+
+  static $Value? _toString(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return collectionToString(runtime, (target as $Set).$value, '{', '}');
+  }
+
+  static const __cast = $Function(_cast);
+
+  static $Value? _cast(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $Set;
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final elementType = typeArguments.isEmpty
+        ? runtime.lookupType(CoreTypes.dynamic)
+        : typeArguments.first;
+    final sourceRuntimeTypeId =
+        wrapper._castSourceRuntimeTypeId ?? wrapper.$getRuntimeType(runtime);
+    final sourceElementType = runtime.runtimeTypeArgumentAt(
+      sourceRuntimeTypeId,
+      0,
+    );
+    return $Set.wrap(
+      wrapper.$value.cast(),
+      runtime: runtime,
+      runtimeTypeId: runtime.internParameterizedType(CoreTypes.set, [
+        elementType,
+      ]),
+      castSourceRuntimeTypeId: sourceElementType == null
+          ? null
+          : sourceRuntimeTypeId,
+    );
+  }
+
   static const $Function __add = $Function(_add);
 
-  static $Value? _add(Runtime runtime, $Value? target, List<$Value?> args) {
-    final value = args[0]!;
-    // Set.add reports whether the value was actually added (not a duplicate).
-    return $bool((target!.$value as Set).add(value));
+  static $Value? _add(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $Set;
+    final value = (r as $Value?);
+    wrapper._checkElement(runtime, value);
+    return $bool(wrapper.$value.add(value));
   }
 
   static const $Function __addAll = $Function(_addAll);
 
-  static $Value? _addAll(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0]!;
-    (target!.$value as Set).addAll(other.$value);
+  static $Value? _addAll(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $Set;
+    final other = (r as $Value?)!.$value as Iterable;
+    final elements = other.toList(growable: false);
+    for (final element in elements) {
+      wrapper._checkElement(runtime, element);
+    }
+    wrapper.$value.addAll(elements);
     return null;
   }
 
@@ -297,59 +596,175 @@ class $Set<E> implements Set<E>, $Instance {
   static $Value? _contains(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    return $bool((target!.$value as Set).contains(args[0]));
+    return $bool((target!.$value as Set).contains((r as $Value?)));
+  }
+
+  static const $Function __containsAll = $Function(_containsAll);
+
+  static $Value? _containsAll(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $Set;
+    final other = (r as $Value?)!.$value as Iterable<Object?>;
+    return $bool(wrapper.$value.containsAll(other));
   }
 
   static const $Function __remove = $Function(_remove);
 
-  static $Value? _remove(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $bool((target!.$value as Set).remove(args[0]));
+  static $Value? _remove(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return $bool((target!.$value as Set).remove((r as $Value?)));
   }
 
   static const $Function __clear = $Function(_clear);
-  static $Value? _clear(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _clear(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     (target!.$value as Set).clear();
     return null;
   }
 
+  static const $Function __$removeWhere = $Function(_removeWhere);
+
+  static $Value? _removeWhere(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final set = (target as $Set).$value;
+    final test = (r as $Value?) as EvalCallable;
+    set.removeWhere(
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
+    );
+    return null;
+  }
+
+  static const $Function __$retainWhere = $Function(_retainWhere);
+
+  static $Value? _retainWhere(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final set = (target as $Set).$value;
+    final test = (r as $Value?) as EvalCallable;
+    set.retainWhere(
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
+    );
+    return null;
+  }
+
   static const $Function __lookup = $Function(_lookup);
-  static $Value? _lookup(Runtime runtime, $Value? target, List<$Value?> args) {
-    return (target!.$value as Set).lookup(args[0]) as $Value?;
+  static $Value? _lookup(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return (target!.$value as Set).lookup((r as $Value?)) as $Value?;
   }
 
   static const $Function __union = $Function(_union);
-  static $Value? _union(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0]!.$value as Set<Object?>;
-    return $Set.wrap((target!.$value as Set).union(other));
+  static $Value? _union(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $Set;
+    final other = (r as $Value?)!.$value as Set<Object?>;
+    for (final element in other) {
+      wrapper._checkElement(runtime, element);
+    }
+    return $Set.wrap(
+      wrapper.$value.union(other),
+      runtimeTypeId: wrapper._runtimeTypeId,
+      runtime: wrapper._runtime,
+    );
   }
 
   static const $Function __difference = $Function(_difference);
   static $Value? _difference(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0]!.$value as Set<Object?>;
-    return $Set.wrap((target!.$value as Set).difference(other));
+    final wrapper = target as $Set;
+    final other = (r as $Value?)!.$value as Set<Object?>;
+    return $Set.wrap(
+      wrapper.$value.difference(other),
+      runtimeTypeId: wrapper._runtimeTypeId,
+      runtime: wrapper._runtime,
+    );
   }
 
   static const $Function __intersection = $Function(_intersection);
   static $Value? _intersection(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final other = args[0]!.$value as Set<Object?>;
-    return $Set.wrap((target!.$value as Set).intersection(other));
+    final wrapper = target as $Set;
+    final other = (r as $Value?)!.$value as Set<Object?>;
+    return $Set.wrap(
+      wrapper.$value.intersection(other),
+      runtimeTypeId: wrapper._runtimeTypeId,
+      runtime: wrapper._runtime,
+    );
   }
 
   @override
   Set get $reified => Set.from($value.map((e) => e is $Value ? e.$reified : e));
 
   @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType(CoreTypes.map);
+  int $getRuntimeType(Runtime runtime) {
+    final typeId = _runtimeTypeId;
+    return typeId == null
+        ? runtime.lookupType(CoreTypes.set)
+        : runtime.importRuntimeType(_runtime ?? runtime, typeId);
+  }
+
+  void _checkElement(Runtime runtime, Object? value) {
+    final runtimeTypeId = _runtimeTypeId;
+    if (runtimeTypeId != null) {
+      if (!identical(_checkRuntime, runtime)) {
+        _checkRuntime = runtime;
+        _checkOwnerType = $getRuntimeType(runtime);
+      }
+      runtime.assertTypedTypeArgument(value, _checkOwnerType, 0);
+    }
+    final castSourceRuntimeTypeId = _castSourceRuntimeTypeId;
+    if (castSourceRuntimeTypeId != null) {
+      runtime.assertTypedTypeArgument(value, castSourceRuntimeTypeId, 0);
+    }
+  }
 
   @override
   void clear() {

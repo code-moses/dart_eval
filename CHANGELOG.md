@@ -1,18 +1,68 @@
+## 1.0.2
+
+- Fix `String.split` returning raw `List<dynamic>` instead of `List<String>`,
+  which caused a `TypeError` inside `Iterable.map` (#314).
+- Preserve parameterized runtime types for `List` (`+`, `getRange`, `asMap`,
+  `cast`, `castFrom`), `Iterable` (`cast`, `expand`, `castFrom`, `generate`,
+  `empty`, `withIterator`), `Set.from`, `Map.entries`, and `MapEntry`.
+- Fix `Iterable.toSet` returning a `List` instead of a typed `Set`.
+
+## 1.0.1
+
+- Widen dependency constraints to support `analyzer` `>=13.3.0 <15.0.0`,
+  `directed_graph` `>=0.5.5 <2.0.0`, and `package_config` `>=2.1.0 <4.0.0`.
+- Remove internal `package:analyzer/src/` AST imports in compiler lowering
+  helpers (`primary_constructor`, `value_class`, `bridge_mixin`).
+- Fix all static analysis lints.
+
+## 1.0.0
+
+Introducing dart_eval v1, built on [control_flow_graph](https://pub.dev/packages/control_flow_graph)
+and a typed-register bytecode runtime. Features and improvements:
+- Up to 20x performance uplift, now approximately matching Python 3.13
+  on most tests.
+- 100% pass rate on the Dart 3+ SDK runtime language tests (excluding tests
+  requiring VM flags), with added support for extension methods, mixins,
+  typedefs, generic classes and functions, enhanced enums, late initialization,
+  and full support for switch expressions, records, and patterns, plus hundreds
+  of targeted fixes.
+- Standard library bindings built directly from the Dart SDK sources
+  for fast updates and correctness.
+- Broad support for the Pub.dev ecosystem.
+- Conditional imports and deferred import access, plus `dart:isolate` bindings
+  for spawning evaluated functions and sending messages between isolates.
+- Simplified argument passing and callback API; Dart values and functions can
+  now be passed directly without manual wrapping.
+- Refactored source code to improve maintainability and performance, especially
+  around method dispatch.
+
+Contributions:
+- Support for using a Type as a value, eg `var t = List<int>` (@khoadng)
+- `TypeError` and `NoSuchMethodError` bridge classes are registered for
+  runtime construction, and missing-member dynamic access throws
+  `NoSuchMethodError` (@marcov-dart)
+- Fix `is` tests boxing `Object`-typed variables (@khoadng)
+- Fix indexed assignment to `Map` instance fields (@khoadng)
+- Permission objects use const domain lists so they compare by identity
+  (@wrbl606)
+- Migrated to `analyzer` ^13.0.0 and `directed_graph` ^0.5.5
+  (@marcov-dart)
+
+**Breaking changes**
+
+- `eval()` and `Runtime.executeLib()` accept an `arguments` map keyed by
+  parameter name and return native Dart values.
+- All bridge and callable dispatch now uses register-style ABIs. The legacy
+  `(runtime, target, List<$Value?> args)` ABI and its dual storage/dispatch are
+  removed entirely: `EvalCallable.call` is now
+  `(runtime, target, r, s, c)` where `r`/`s` carry arguments 0/1 and `c` carries
+  the argument count (`0`–`2`) or a tail list of arguments from index 2 onward.
+- Bumped `Runtime.versionCode` to 107; recompile serialized programs and
+  regenerate bindings for the new bridge ABI.
+
+
 ## 0.8.5
-- Support for local function declarations (thanks @khoadng)
-- Support for using a Type as a value, eg `var t = List<int>` (thanks @khoadng)
 - Fix variables not being updated from within closures.
-- Fix inability to override `==` and `!=` operators.
-- Fix switch-statement `break`s inside a loop.
-- Fix code after a catch block being unreachable (thanks @khoadng)
-- Fix int assignment to setters with a double parameter (thanks @khoadng)
-- Fix `List.sort()` with default comparator (thanks @khoadng)
-- Add `Exception` class constructor binding (thanks @khoadng)
-- Improve type inference for numeric operation result types (thanks @khoadng)
-- Fix Symbol construction (thanks @wrbl606)
-- Permission objects are now directly comparable (thanks @wrbl606)
-- Fixed indexed-get set on a Map instance field (thanks @khoadng)
-- Fix `is` tests on Object-typed variables (thanks @khoadng)
 
 ## 0.8.4
 - Update analyzer to v8.

@@ -1,91 +1,103 @@
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
-import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/conversion.dart';
+import 'package:dart_eval/src/eval/ir/flow.dart';
+import 'async.dart';
+import 'package:dart_eval/src/eval/ir/exception.dart';
+import 'package:control_flow_graph/control_flow_graph.dart';
+import '../values/abi.dart';
+import 'package:dart_eval/src/eval/compiler/backend/representation.dart'
+    show MachineRepresentation;
+
+/// Marks the current block as unreachable past this point — used when an
+/// expression's value is Never-typed. When the expression already emitted a
+/// terminator (`throw`) the block is closed and nothing more is needed; when
+/// it merely carries the Never type (a call or getter declared `Never`) its
+/// own ops ran but left the block open, so an unreachable Return is emitted
+/// to keep the block properly terminated.
+StatementInfo markNeverTerminates(CompilerContext ctx) {
+  if (!ctx.blockEndsControlFlow) {
+    ctx.pushOp(Return(null));
+  }
+  return StatementInfo(willAlwaysThrow: true);
+}
 
 StatementInfo doReturn(
   CompilerContext ctx,
-  AlwaysReturnType expectedReturnType,
+  TypeRef expectedReturnType,
   Variable? value, {
   bool isAsync = false,
   bool skipClassBoxing = false,
 }) {
+  // A Never-typed value cannot produce a result — return it anyway so a
+  // `=> f()` where `f` returns `Never` still terminates the block.
+  if (value != null && value.type.isSpec(CoreTypes.never)) {
+    if (!ctx.blockEndsControlFlow) {
+      final isVoid = expectedReturnType.isSpec(CoreTypes.voidType);
+      ctx.pushOp(Return(isVoid ? null : value.boxIfNeeded(ctx).ssa));
+    }
+    return StatementInfo(willAlwaysThrow: true);
+  }
+  if (isAsync) return doAsyncReturn(ctx, expectedReturnType, value);
   if (value == null) {
-    if (isAsync) {
-      final completer = ctx.lookupLocal('#completer')!;
-      ctx.pushOp(ReturnAsync.make(-1, completer.scopeFrameOffset), Return.LEN);
+    if (ctx.exceptionDepth > 0) {
+      final continuation = BasicBlock<Operation>([
+        Return(null),
+      ], label: ctx.label('return_completion'));
+      ctx.pushOp(CompleteJump(continuation.label!, 0));
+      final tail = ctx.flushBlock();
+      ctx.builder.float(continuation);
+      ctx.builder.link(tail, continuation);
     } else {
-      ctx.pushOp(Return.make(-1), Return.LEN);
+      ctx.pushOp(Return(null));
     }
   } else {
-    if (isAsync) {
-      final ta = expectedReturnType.type?.specifiedTypeArgs;
-      final expected = (ta?.isEmpty ?? true)
-          ? CoreTypes.dynamic.ref(ctx)
-          : ta![0];
-      var value0 = value.boxIfNeeded(ctx);
-
-      if (!value0.type.isAssignableTo(ctx, expected)) {
-        if (value0.type.isAssignableTo(ctx, CoreTypes.future.ref(ctx))) {
-          final vta = value0.type.specifiedTypeArgs;
-          final vtype = vta.isEmpty ? CoreTypes.dynamic.ref(ctx) : vta[0];
-          if (vtype.isAssignableTo(ctx, expected)) {
-            final completer = ctx.lookupLocal('#completer')!;
-            final awaitOp = Await.make(
-              completer.scopeFrameOffset,
-              value0.scopeFrameOffset,
-            );
-            ctx.pushOp(awaitOp, Await.LEN);
-            ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
-            final result = Variable.alloc(
-              ctx,
-              CoreTypes.dynamic.ref(ctx),
-              boxed: true,
-            );
-            ctx.pushOp(
-              ReturnAsync.make(
-                result.scopeFrameOffset,
-                completer.scopeFrameOffset,
-              ),
-              ReturnAsync.LEN,
-            );
-            return StatementInfo(-1, willAlwaysReturn: true);
-          }
-        }
-        throw CompileError(
-          'Cannot return ${value0.type} (expected: $expected)',
-        );
-      }
-      final completer = ctx.lookupLocal('#completer')!;
-      ctx.pushOp(
-        ReturnAsync.make(value0.scopeFrameOffset, completer.scopeFrameOffset),
-        ReturnAsync.LEN,
-      );
-      return StatementInfo(-1, willAlwaysReturn: true);
-    }
-
-    final expected = expectedReturnType.type ?? CoreTypes.dynamic.ref(ctx);
+    final expected = expectedReturnType;
     var value0 = value;
-    if (!value0.type.isAssignableTo(ctx, expected)) {
-      throw CompileError('Cannot return ${value0.type} (expected: $expected)');
-    }
-    if (expected.isUnboxedAcrossFunctionBoundaries &&
-        // Return types must be boxed when returning from instance methods, even if
-        // the return type can be unboxed across function boundaries, because
-        // the method may be called in a dynamic context where we have no information
-        // about the expected return type.
-        // We skip this if the skipClassBoxing flag is set, which is used
-        // for operators as they can be statically guaranteed to return an unboxed type.
-        (ctx.currentClass == null || skipClassBoxing)) {
+    // Closures declare an `object` result slot in their function signature,
+    // so their returns stay boxed even when the type could travel unboxed.
+    final unboxedResult =
+        !Abi.unboxedAcrossCalls(expected).isBoxed &&
+        ctx.closureDepth == 0 &&
+        ((ctx.currentClass == null && ctx.currentExtension == null) ||
+            skipClassBoxing);
+    value0 = convertForAssignment(
+      ctx,
+      value0,
+      expected,
+      representation: unboxedResult
+          ? Abi.unboxedAcrossCalls(expected).bank
+          : MachineRepresentation.object,
+      description: 'Cannot return ${value0.type} (expected: $expected)',
+    );
+    if (unboxedResult) {
       value0 = value0.unboxIfNeeded(ctx);
     } else {
       value0 = value0.boxIfNeeded(ctx);
     }
-    ctx.pushOp(Return.make(value.scopeFrameOffset), Return.LEN);
+    if (ctx.exceptionDepth == 0) {
+      ctx.pushOp(Return(value0.ssa));
+    } else {
+      final slot = ExceptionSlot(
+        ctx.svar('completion_slot').name,
+        ctx.functionSignatures[ctx.currentFunctionId]?.result ??
+            value0.representation,
+      );
+      final continuation = BasicBlock<Operation>([
+        LoadExceptionSlot(ctx.svar('completion_value'), slot),
+      ], label: ctx.label('return_completion'));
+      final loaded = continuation.code.single.writesTo!;
+      continuation.code.add(Return(loaded));
+      ctx.pushOp(StoreExceptionSlot(slot, value0.ssa));
+      ctx.pushOp(CompleteJump(continuation.label!, 0));
+      final tail = ctx.flushBlock();
+      ctx.builder.float(continuation);
+      ctx.builder.link(tail, continuation);
+    }
   }
 
-  return StatementInfo(-1, willAlwaysReturn: true);
+  return StatementInfo(willAlwaysReturn: true);
 }

@@ -1,3 +1,4 @@
+import 'package:dart_eval/src/eval/ir/async.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
@@ -5,9 +6,14 @@ import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import '../values/value_rep.dart';
+import '../helpers/promotion.dart';
 
-Variable compileAwaitExpression(AwaitExpression e, CompilerContext ctx) {
+Variable compileAwaitExpression(
+  AwaitExpression e,
+  CompilerContext ctx, [
+  TypeRef? bound,
+]) {
   AstNode? e0 = e;
   while (e0 != null) {
     if (e0 is FunctionBody) {
@@ -20,25 +26,39 @@ Variable compileAwaitExpression(AwaitExpression e, CompilerContext ctx) {
     e0 = e0.parent;
   }
 
-  final subject = compileExpression(e.expression, ctx);
-  final type = subject.type.resolveTypeChain(ctx);
+  // An uninformative context leaves K unconstrained, rather than imposing
+  // dynamic on the operand and its nested context-sensitive expressions.
+  final valueContext =
+      bound == null ||
+          bound.isSpec(CoreTypes.dynamic) ||
+          bound.isSpec(CoreTypes.voidType)
+      ? UnknownTypeRef.instance
+      : bound;
+  final subject = compileExpression(
+    e.expression,
+    ctx,
+    ctx.types.futureOr.instantiate([valueContext]),
+  ).boxIfNeeded(ctx);
+  final type = subject.type;
 
-  if (!type.isAssignableTo(ctx, CoreTypes.future.ref(ctx))) {
-    throw CompileError("Cannot await something that isn't a Future");
-  }
+  final completer = ctx.lookupLocal('#completer')!;
+  final resultType = ctx.typeSystem.flatten(type);
 
-  var completer = ctx.lookupLocal('#completer');
-
-  final awaitOp = Await.make(
-    completer!.scopeFrameOffset,
-    subject.scopeFrameOffset,
+  // `await v` suspends on `v` only when `v is Future<flatten(T)>`
+  // (spec 16.34) — a `Future` implementation whose type argument doesn't
+  // match `flatten(T)` (e.g. under a type-variable static type) is returned
+  // unawaited. The descriptor is resolved against the frame's type
+  // environment at runtime when it mentions type parameters.
+  final awaitTypeId = ctx.runtimeTypes.idOf(
+    ctx.types.bySpec(CoreTypes.future).instantiate([resultType]),
   );
-  ctx.pushOp(awaitOp, Await.LEN);
 
-  ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
+  demoteAfterSuspension(ctx, e);
 
-  final resultType = type.specifiedTypeArgs.isNotEmpty
-      ? type.specifiedTypeArgs[0]
-      : CoreTypes.dynamic.ref(ctx);
-  return Variable.alloc(ctx, resultType, boxed: resultType.boxed);
+  return Variable.ssa(
+    ctx,
+    Await(ctx.svar('await_result'), completer.ssa, subject.ssa, awaitTypeId),
+    resultType,
+    rep: ValueRep.boxed,
+  );
 }

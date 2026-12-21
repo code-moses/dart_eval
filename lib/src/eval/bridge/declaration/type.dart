@@ -32,11 +32,13 @@ class BridgeClassType {
     this.$implements = const <BridgeTypeRef>[],
     this.$with = const <BridgeTypeRef>[],
     this.isAbstract = false,
+    this.isMixinClass = false,
     this.generics = const <String, BridgeGenericParam>{},
   });
 
   final BridgeTypeRef type;
   final bool isAbstract;
+  final bool isMixinClass;
   final BridgeTypeRef? $extends;
   final List<BridgeTypeRef> $implements;
   final List<BridgeTypeRef> $with;
@@ -63,6 +65,7 @@ class BridgeClassType {
   BridgeClassType copyWith({BridgeTypeRef? type}) => BridgeClassType(
     type ?? this.type,
     isAbstract: isAbstract,
+    isMixinClass: isMixinClass,
     $extends: $extends,
     $implements: $implements,
     $with: $with,
@@ -165,19 +168,24 @@ class BridgeTypeSpec {
 }
 
 class BridgeGenericParam {
-  const BridgeGenericParam({this.$extends});
+  const BridgeGenericParam({this.$extends, this.boundNullable = false});
 
   factory BridgeGenericParam.fromJson(Map<String, dynamic> json) {
     return BridgeGenericParam(
       $extends: json.containsKey('extends')
           ? BridgeTypeRef.fromJson(json['extends'])
           : null,
+      boundNullable: json['boundNullable'] as bool? ?? false,
     );
   }
 
   final BridgeTypeRef? $extends;
 
+  /// Whether the explicit upper bound includes null.
+  final bool boundNullable;
+
   Map<String, dynamic> toJson() => {
-    if ($extends != null) 'extends': $extends!.toJson(),
+    'extends': ?$extends?.toJson(),
+    if (boundNullable) 'boundNullable': true,
   };
 }

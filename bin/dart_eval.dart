@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:dart_eval/dart_eval.dart';
@@ -6,7 +7,7 @@ import 'package:dart_eval/src/eval/cli/bind.dart';
 import 'package:dart_eval/src/eval/cli/compile.dart';
 import 'package:dart_eval/src/eval/cli/run.dart';
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   final parser = ArgParser();
 
   final compileCmd = parser.addCommand('compile');
@@ -16,6 +17,7 @@ void main(List<String> args) {
   final runCmd = parser.addCommand('run');
   runCmd.addOption('library', abbr: 'l');
   runCmd.addOption('function', abbr: 'f', defaultsTo: 'main');
+  runCmd.addMultiOption('permission', allowed: cliPermissionDomains);
   runCmd.addFlag('help', abbr: 'h');
 
   final dumpCmd = parser.addCommand('dump');
@@ -26,6 +28,9 @@ void main(List<String> args) {
   bindCmd.addFlag('single-file', abbr: 's');
   bindCmd.addFlag('all', abbr: 'a');
   bindCmd.addFlag('plugin', defaultsTo: true);
+  bindCmd.addOption('config', abbr: 'c');
+  bindCmd.addOption('format', defaultsTo: 'dart', allowed: ['dart', 'json']);
+  bindCmd.addOption('out', abbr: 'o');
 
   // ignore: unused_local_variable
   final helpCmd = parser.addCommand('help');
@@ -81,9 +86,11 @@ void main(List<String> args) {
 
       print('Usage:');
       print(
-        '   dart_eval run <file> [-l, --library <library>] [-f, --function <function>] [-h, --help]',
+        '   dart_eval run <file> [-l, --library <library>] [-f, --function <function>] [--permission <domain>] [-h, --help]',
       );
       if (command['help']) {
+        print('Permission domains: ${cliPermissionDomains.join(', ')}.');
+        print('Repeat --permission to grant more than one domain.');
         print('\nNote that bindings are not supported in the run command.');
       }
       exit(command['help'] ? 0 : 1);
@@ -97,7 +104,12 @@ void main(List<String> args) {
       );
       exit(1);
     }
-    cliRun(command.rest[0], command['library'], command['function'] ?? 'main');
+    await cliRun(
+      command.rest[0],
+      command['library'],
+      command['function'] ?? 'main',
+      permissions: command['permission'] as List<String>,
+    );
   } else if (command.name == 'dump') {
     if (command['help']! || command.rest.length != 1) {
       if (command['help']) {
@@ -111,22 +123,48 @@ void main(List<String> args) {
       exit(command['help'] ? 0 : 1);
     }
     final evc = File(command.rest[0]).readAsBytesSync();
-    final runtime = Runtime(evc.buffer.asByteData());
-    runtime.printOpcodes();
+    final program = Program.read(evc.buffer).typedProgram;
+    final bytes = ByteData.sublistView(program.code);
+    for (final (pc, instruction) in program.instructions) {
+      final escape = program.code[pc] == TypedOp.ext ? 1 : 0;
+      final immediateOffset = pc + 1 + escape;
+      final operand = switch (instruction.immediate) {
+        TypedImmediate.none => '',
+        TypedImmediate.branch =>
+          ' ${bytes.getUint32(immediateOffset, Endian.little)}',
+        TypedImmediate.shortBranch =>
+          ' ${pc + instruction.length + escape + bytes.getInt16(immediateOffset, Endian.little)}',
+        TypedImmediate.integer =>
+          ' ${bytes.getInt16(immediateOffset, Endian.little)}',
+        _ => ' ${bytes.getUint16(immediateOffset, Endian.little)}',
+      };
+      print('$pc: ${instruction.name}$operand');
+    }
   } else if (command.name == 'bind') {
     if (command['help']!) {
       print('bind: Generate bindings for a Dart project');
       print('Usage:');
       print(
-        '   dart_eval bind [-h, --help] [-a, --all] [-s, --single-file] [--[no-]plugin]',
+        '   dart_eval bind [-h, --help] [-a, --all] [-s, --single-file] [--[no-]plugin] [-c, --config <yaml>] [--format dart|json] [-o, --out <file>]',
       );
       exit(0);
     }
 
-    cliBind(
-      singleFile: command['single-file'],
-      all: command['all'],
-      generatePlugin: command['plugin'],
-    );
+    if (command['config'] != null) {
+      await cliBindFromConfig(
+        command['config'] as String,
+        singleFile: command['single-file'] as bool,
+        format: command['format'] as String,
+        out: command['out'] as String?,
+      );
+    } else {
+      await cliBind(
+        singleFile: command['single-file'],
+        all: command['all'],
+        generatePlugin: command['plugin'],
+        format: command['format'] as String,
+        out: command['out'] as String?,
+      );
+    }
   }
 }

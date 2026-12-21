@@ -4,21 +4,28 @@ import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import '../helpers/const.dart';
+import 'package:dart_eval/src/eval/ir/bridge.dart';
 
 Variable compileSymbolLiteral(SymbolLiteral l, CompilerContext ctx) {
-  var name = l.components.map((t) => t.lexeme).join('.');
-  if (name.startsWith('_')) {
-    name = name.substring(1);
-  }
-  BuiltinValue(stringval: name).push(ctx).boxIfNeeded(ctx).pushArg(ctx);
-  ctx.pushOp(
-    InvokeExternal.make(
-      ctx.bridgeStaticFunctionIndices[ctx
-          .libraryMap['dart:core']!]!['Symbol.']!,
+  final name = l.components.map((t) => t.lexeme).join('.');
+  final isPrivate = name.startsWith('_');
+  final argument = BuiltinValue(stringval: name).push(ctx).boxIfNeeded(ctx);
+  final library = isPrivate
+      ? BuiltinValue(
+          stringval: ctx.libraryUri(ctx.library),
+        ).push(ctx).boxIfNeeded(ctx)
+      : null;
+  final value = Variable.ssa(
+    ctx,
+    InvokeExternal(
+      ctx.svar('symbol'),
+      ctx.bridgeStaticFunctionIndices[ctx.libraryMap['dart:core']!]![isPrivate
+          ? '_privateSymbolLiteral'
+          : 'Symbol.']!,
+      [argument.ssa, if (library != null) library.ssa],
     ),
-    InvokeExternal.LEN,
+    CoreTypes.symbol.ref(ctx),
   );
-  ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
-  return Variable.alloc(ctx, CoreTypes.symbol.ref(ctx), boxed: true);
+  return internConst(ctx, value, value.type);
 }

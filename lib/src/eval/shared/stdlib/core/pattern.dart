@@ -1,15 +1,237 @@
+// ignore_for_file: unused_import, unnecessary_import
+// ignore_for_file: always_specify_types, avoid_redundant_argument_values
+// ignore_for_file: sort_constructors_first
+// ignore_for_file: no_leading_underscores_for_local_identifiers
+// ignore_for_file: prefer_is_empty
+// ignore_for_file: undefined_hidden_name
+// ignore_for_file: dead_code, unused_local_variable
+// ignore_for_file: unnecessary_type_check, unnecessary_non_null_assertion
+// ignore_for_file: unnecessary_cast
+// ignore_for_file: sdk_version_since
+// ignore_for_file: non_constant_identifier_names
+// ignore_for_file: argument_type_not_assignable_to_error_handler
+// ignore_for_file: avoid_function_literals_in_foreach_calls
+
+import 'package:dart_eval/dart_eval.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/stdlib/core.dart';
 
-/// dart_eval wrapper for [Match]
-class $Match implements $Instance {
-  /// Compile-time type reference to [Match]
-  static const $type = BridgeTypeRef(BridgeTypeSpec('dart:core', 'Match'));
+import 'package:dart_eval/stdlib/core.dart'
+    hide
+        $Duration,
+        $BigInt,
+        $DateTime,
+        $Iterator,
+        $Comparable,
+        $Sink,
+        $StackTrace,
+        $StringBuffer,
+        $Runes,
+        $RuneIterator,
+        $Expando,
+        $Symbol,
+        $MapEntry,
+        $Stopwatch,
+        $pragma,
+        $Error,
+        $StackOverflowError,
+        $OutOfMemoryError,
+        $TypeError,
+        $NoSuchMethodError,
+        $RangeError,
+        $AssertionError,
+        $ArgumentError,
+        $StateError,
+        $UnsupportedError,
+        $UnimplementedError,
+        $ConcurrentModificationError,
+        $Exception,
+        $FormatException,
+        $Uri,
+        $Pattern,
+        $Match,
+        $RegExp,
+        $RegExpMatch,
+        $StringSink,
+        $Enum;
+import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_interop.dart';
 
-  /// Compile-time bridge declaration of [Match]
+/// dart_eval wrapper binding for [Pattern]
+class $Pattern implements $Instance {
+  /// Configure this class for use in a [Runtime]
+  static void configureForRuntime(Runtime runtime) {}
+
+  /// Configure this class for use during compilation
+  static void configureForCompile(BridgeDeclarationRegistry registry) {
+    registry.defineBridgeClass($declaration);
+  }
+
+  /// Compile-time type specification of [$Pattern]
+  static const $spec = BridgeTypeSpec('dart:core', 'Pattern');
+
+  /// Compile-time type declaration of [$Pattern]
+  static const $type = BridgeTypeRef($spec);
+
+  /// Compile-time class declaration of [$Pattern]
   static const $declaration = BridgeClassDef(
     BridgeClassType($type, isAbstract: true),
-    constructors: {},
+    constructors: {
+      '': BridgeConstructorDef(
+        BridgeFunctionDef(returns: BridgeTypeAnnotation($type)),
+      ),
+    },
+    methods: {
+      'allMatches': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.iterable, [
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.match)),
+            ]),
+          ),
+          params: [
+            BridgeParameter(
+              'string',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+              defaultValueSource: "0",
+            ),
+          ],
+        ),
+        isAbstract: true,
+      ),
+      'matchAsPrefix': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.match),
+            nullable: true,
+          ),
+          params: [
+            BridgeParameter(
+              'string',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+              defaultValueSource: "0",
+            ),
+          ],
+        ),
+        isAbstract: true,
+      ),
+    },
+    bridge: false,
+    wrap: true,
+  );
+
+  final $Instance _superclass;
+
+  @override
+  final Pattern $value;
+
+  @override
+  Pattern get $reified => $value;
+
+  /// Wrap a [Pattern] in a [$Pattern]
+  $Pattern.wrap(this.$value) : _superclass = $Object($value);
+
+  @override
+  int $getRuntimeType(Runtime runtime) => runtime.lookupType($spec);
+
+  @override
+  $Value? $getProperty(Runtime runtime, String identifier) {
+    switch (identifier) {
+      case 'allMatches':
+        return $Closure(__allMatches.func, this);
+
+      case 'matchAsPrefix':
+        return $Closure(__matchAsPrefix.func, this);
+    }
+    return _superclass.$getProperty(runtime, identifier);
+  }
+
+  static const $Function __allMatches = $Function(_allMatches);
+  static $Value? _allMatches(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final self = target! as $Pattern;
+    final result = self.$value.allMatches(
+      (r as $String).$value,
+      (s is $Value ? s : null) == null ? 0 : (s as $int).$value,
+    );
+    return (() {
+      final iterableType = runtime.internParameterizedType(CoreTypes.iterable, [
+        runtime.lookupType(CoreTypes.match),
+      ]);
+      return $Iterable.wrap(
+        (result).map((e) {
+          final value = $Match.wrap(e);
+          runtime.assertTypedTypeArgument(value, iterableType, 0);
+          return value;
+        }),
+        runtime: runtime,
+        runtimeTypeId: iterableType,
+      );
+    })();
+  }
+
+  static const $Function __matchAsPrefix = $Function(_matchAsPrefix);
+  static $Value? _matchAsPrefix(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final self = target! as $Pattern;
+    final result = self.$value.matchAsPrefix(
+      (r as $String).$value,
+      (s is $Value ? s : null) == null ? 0 : (s as $int).$value,
+    );
+    return result == null ? const $null() : $Match.wrap(result);
+  }
+
+  @override
+  void $setProperty(Runtime runtime, String identifier, $Value value) {
+    return _superclass.$setProperty(runtime, identifier, value);
+  }
+}
+
+/// dart_eval wrapper binding for [Match]
+class $Match implements $Instance {
+  /// Configure this class for use in a [Runtime]
+  static void configureForRuntime(Runtime runtime) {}
+
+  /// Configure this class for use during compilation
+  static void configureForCompile(BridgeDeclarationRegistry registry) {
+    registry.defineBridgeClass($declaration);
+  }
+
+  /// Compile-time type specification of [$Match]
+  static const $spec = BridgeTypeSpec('dart:core', 'Match');
+
+  /// Compile-time type declaration of [$Match]
+  static const $type = BridgeTypeRef($spec);
+
+  /// Compile-time class declaration of [$Match]
+  static const $declaration = BridgeClassDef(
+    BridgeClassType($type, isAbstract: true),
+    constructors: {
+      '': BridgeConstructorDef(
+        BridgeFunctionDef(returns: BridgeTypeAnnotation($type)),
+      ),
+    },
     methods: {
       'group': BridgeMethodDef(
         BridgeFunctionDef(
@@ -25,25 +247,7 @@ class $Match implements $Instance {
             ),
           ],
         ),
-      ),
-      'groups': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.list),
-            nullable: false,
-          ),
-          params: [
-            BridgeParameter(
-              'groupIndices',
-              BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.list, [
-                  BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
-                ]),
-              ),
-              false,
-            ),
-          ],
-        ),
+        isAbstract: true,
       ),
       '[]': BridgeMethodDef(
         BridgeFunctionDef(
@@ -59,35 +263,70 @@ class $Match implements $Instance {
             ),
           ],
         ),
+        isAbstract: true,
+      ),
+      'groups': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.list, [
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.string),
+                nullable: true,
+              ),
+            ]),
+          ),
+          params: [
+            BridgeParameter(
+              'groupIndices',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.list, [
+                  BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+                ]),
+              ),
+              false,
+            ),
+          ],
+        ),
+        isAbstract: true,
       ),
     },
     getters: {
-      'input': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
-        ),
-      ),
       'start': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
         ),
+        isAbstract: true,
       ),
       'end': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
         ),
+        isAbstract: true,
       ),
       'groupCount': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
         ),
+        isAbstract: true,
+      ),
+      'input': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+        ),
+        isAbstract: true,
+      ),
+      'pattern': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+        ),
+        isAbstract: true,
       ),
     },
+    bridge: false,
     wrap: true,
   );
 
-  /// Wrap a [Match] in a [$Match]
-  $Match.wrap(this.$value) : _superclass = $Object($value);
+  final $Instance _superclass;
 
   @override
   final Match $value;
@@ -95,218 +334,93 @@ class $Match implements $Instance {
   @override
   Match get $reified => $value;
 
-  late final $Instance _superclass;
+  /// Wrap a [Match] in a [$Match]
+  $Match.wrap(this.$value) : _superclass = $Object($value);
+
+  @override
+  int $getRuntimeType(Runtime runtime) => runtime.lookupType($spec);
 
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
-      case 'input':
-        return $String($value.input);
-
       case 'start':
-        return $int($value.start);
-
+        final _start = $value.start;
+        return $int(_start);
       case 'end':
-        return $int($value.end);
-
+        final _end = $value.end;
+        return $int(_end);
       case 'groupCount':
-        return $int($value.groupCount);
-
+        final _groupCount = $value.groupCount;
+        return $int(_groupCount);
+      case 'input':
+        final _input = $value.input;
+        return $String(_input);
+      case 'pattern':
+        final _pattern = $value.pattern;
+        return $Pattern.wrap(_pattern);
       case 'group':
+        return $Closure(__group.func, this);
+
       case '[]':
-        return __group;
+        return $Closure(__operatorIndexGet.func, this);
+
       case 'groups':
-        return __groups;
+        return $Closure(__groups.func, this);
     }
     return _superclass.$getProperty(runtime, identifier);
   }
 
   static const $Function __group = $Function(_group);
-
   static $Value? _group(
-    final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final group = (args[0] as $int).$value;
-    final $result = (target!.$value as Match).group(group);
-    return $result == null ? $null() : $String($result);
+    final self = target! as $Match;
+    final result = self.$value.group((r as $int).$value);
+    return result == null ? const $null() : $String(result);
+  }
+
+  static const $Function __operatorIndexGet = $Function(_operatorIndexGet);
+  static $Value? _operatorIndexGet(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final self = target! as $Match;
+    final result = self.$value[(r as $int).$value];
+    return result == null ? const $null() : $String(result);
   }
 
   static const $Function __groups = $Function(_groups);
-
-  static $Value _groups(
-    final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
+  static $Value? _groups(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final list = (args[0] as $List).$value;
-    final groups = [for ($int i in list) i.$value];
-    final $result = (target!.$value as Match).groups(groups);
-    return $List.wrap([
-      for (String? str in $result) str == null ? $null() : $String(str),
-    ]);
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    return _superclass.$setProperty(runtime, identifier, value);
-  }
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-}
-
-/// dart_eval wrapper for [Pattern]
-class $Pattern implements Pattern, $Instance {
-  /// Compile-time type reference to [Pattern]
-  static const $type = BridgeTypeRef(BridgeTypeSpec('dart:core', 'Pattern'));
-
-  /// Compile-time bridge declaration of [Pattern]
-  static const $declaration = BridgeClassDef(
-    BridgeClassType($type, isAbstract: true),
-    constructors: {},
-    methods: {
-      'allMatches': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.iterable, [
-              BridgeTypeAnnotation($Match.$type),
-            ]),
-          ),
-          params: [
-            BridgeParameter(
-              'string',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
-              false,
-            ),
-            BridgeParameter(
-              'start',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
-              true,
-            ),
-          ],
-        ),
-      ),
-      'matchAsPrefix': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation($Match.$type),
-          params: [
-            BridgeParameter(
-              'string',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
-              false,
-            ),
-            BridgeParameter(
-              'start',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
-              true,
-            ),
-          ],
-        ),
-      ),
-    },
-    wrap: true,
-  );
-
-  /// Wrap a [Pattern] in a [$Pattern]
-  $Pattern.wrap(this.$value) : _superclass = $Object($value);
-
-  @override
-  final Pattern $value;
-
-  @override
-  Pattern get $reified => $value;
-
-  final $Instance _superclass;
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case 'allMatches':
-        return $Function(__allMatches.call);
-      case 'matchAsPrefix':
-        return $Function(__matchAsPrefix.call);
-      default:
-        return _superclass.$getProperty(runtime, identifier);
-    }
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    return _superclass.$setProperty(runtime, identifier, value);
-  }
-
-  static const $Function __allMatches = $Function(_allMatches);
-
-  static $Value? _allMatches(
-    final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
-  ) {
-    target as $Value;
-    final string = (args[0] as $String).$value;
-    final start = (args[1] as $int?)?.$value ?? 0;
-    return $Iterable<$Match>.wrap(
-      (target.$value as Pattern)
-          .allMatches(string, start)
-          .map((e) => $Match.wrap(e)),
+    final self = target! as $Match;
+    final result = self.$value.groups(
+      (TypedInterop.exportExternal((r as $Value?), runtime: runtime) as List)
+          .cast<int>(),
+    );
+    return $List.view(
+      result,
+      (e) => e == null ? const $null() : $String(e),
+      runtime: runtime,
+      runtimeTypeId: runtime.internParameterizedType(CoreTypes.list, [
+        runtime.internParameterizedType(CoreTypes.string, [], nullable: true),
+      ]),
     );
   }
 
-  static const $Function __matchAsPrefix = $Function(_matchAsPrefix);
-
-  static $Value? _matchAsPrefix(
-    final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
-  ) {
-    target as $Value;
-    final string = (args[0] as $String).$value;
-    final start = (args[1] as $int?)?.$value ?? 0;
-    final result = (target.$value as Pattern).matchAsPrefix(string, start);
-    if (result == null) {
-      return $null();
-    }
-    return $Match.wrap(result);
+  @override
+  void $setProperty(Runtime runtime, String identifier, $Value value) {
+    return _superclass.$setProperty(runtime, identifier, value);
   }
-
-  @override
-  Iterable<Match> allMatches(String string, [int start = 0]) =>
-      $value.allMatches(string, start);
-
-  @override
-  Match? matchAsPrefix(String string, [int start = 0]) =>
-      $value.matchAsPrefix(string, start);
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-}
-
-class $Pattern$bridge with $Bridge implements Pattern {
-  const $Pattern$bridge(List<Object?> _);
-
-  static const $type = BridgeTypeRef(BridgeTypeSpec('dart:core', 'Pattern'));
-
-  @override
-  $Value? $bridgeGet(String identifier) {
-    switch (identifier) {}
-    throw UnimplementedError();
-  }
-
-  @override
-  void $bridgeSet(String identifier, $Value value) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Iterable<Match> allMatches(String string, [int start = 0]) =>
-      $_invoke('allMatches', [$String(string), $int(start)]);
-
-  @override
-  Match? matchAsPrefix(String string, [int start = 0]) =>
-      $_invoke('matchAsPrefix', [$String(string), $int(start)]);
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
 }

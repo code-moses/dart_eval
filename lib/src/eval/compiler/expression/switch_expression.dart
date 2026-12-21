@@ -1,83 +1,98 @@
+import 'package:control_flow_graph/control_flow_graph.dart' show Assign;
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/pattern.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/assert.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/pattern_condition.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/promotion.dart';
 import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
-import 'package:dart_eval/src/eval/compiler/reference.dart';
+import 'package:dart_eval/src/eval/ir/flow.dart';
 import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
+import '../values/value_rep.dart';
 
-/// Compile a [SwitchExpression] (e.g. `switch (x) { 1 => 'a', _ => 'b' }`) to
-/// EVC bytecode. Each case is compiled as a pattern-matched branch that stores
-/// its expression's result into a shared result variable, mirroring the
-/// conditional expression implementation.
+/// Compiles a `switch (e) { pattern => expr, ... }` expression: evaluates the
+/// subject once, pattern-matches each case in order, and assigns the winning
+/// case's value to a single result slot.
 Variable compileSwitchExpression(
   CompilerContext ctx,
   SwitchExpression e, [
-  TypeRef? boundType,
+  TypeRef? bound,
 ]) {
-  final switchValue = compileExpression(e.expression, ctx).boxIfNeeded(ctx);
+  final expression = compileExpression(e.expression, ctx);
+  // Evaluate once. Each case copies the subject into its own slot so
+  // pattern-matching can freely box/unbox that copy without constraining
+  // the shared subject's representation.
+  final switchExpr = expression.copyIntoFreshSlot(ctx, 'switch_value');
+  final sourceEpoch = promotableMemberSlot(ctx, e.expression)?.local.writeEpoch;
 
-  // The name must be unique so that nested switch expressions don't shadow
-  // each other's result variable. Initialize it as a *boxed* null so its
-  // boxing state stays continuous across the branch merges.
-  final resultName = '#switch${ctx.out.length}';
-  ctx.setLocal(resultName, BuiltinValue().push(ctx).boxIfNeeded(ctx));
-  final vRef = IdentifierReference(null, resultName);
-  final types = <TypeRef>{?boundType};
+  final resultSsa = ctx.svar('switch_result');
+  final resultTypes = <TypeRef>[];
 
-  _compileCase(ctx, e, switchValue, vRef, types, 0, boundType);
-
-  final val = vRef.getValue(ctx).updated(ctx);
-  return val.copyWith(
-    type:
-        (types.isEmpty
-                ? CoreTypes.dynamic.ref(ctx)
-                : TypeRef.commonBaseType(ctx, types))
-            .copyWith(boxed: val.boxed),
-  );
-}
-
-void _compileCase(
-  CompilerContext ctx,
-  SwitchExpression e,
-  Variable switchValue,
-  IdentifierReference vRef,
-  Set<TypeRef> types,
-  int index,
-  TypeRef? boundType,
-) {
-  if (index >= e.cases.length) {
-    return;
+  StatementInfo compileCases(List<SwitchExpressionCase> cases, int index) {
+    if (index >= cases.length) {
+      // Switch expressions must be exhaustive; reaching here means the
+      // scrutinee slipped past static exhaustiveness checking.
+      final error = compileAssertionError(
+        ctx,
+        BuiltinValue(stringval: 'non-exhaustive switch expression').push(ctx),
+      );
+      ctx.pushOp(Throw(error.ssa));
+      return StatementInfo(willAlwaysThrow: true);
+    }
+    final currentCase = cases[index];
+    return macroBranch(
+      ctx,
+      null,
+      conditionGraph: (ctx, yes, no) {
+        final subject = switchExpr.copyIntoFreshSlot(ctx, 'case_value');
+        return compilePatternCondition(
+          ctx,
+          currentCase.guardedPattern,
+          subject,
+          yes,
+          no,
+          source: e.expression,
+          sourceEpoch: sourceEpoch,
+        );
+      },
+      thenBranch: (ctx, _) {
+        // Box into a fresh slot so an unboxed local's SSA keeps its primitive
+        // representation on paths where the arm doesn't run.
+        final value = compileExpression(
+          currentCase.expression,
+          ctx,
+          bound,
+        ).boxIntoFreshSlot(ctx);
+        resultTypes.add(value.type);
+        ctx.pushOp(Assign(resultSsa, value.ssa));
+        return StatementInfo();
+      },
+      elseBranch: (ctx, _) => compileCases(cases, index + 1),
+      source: e,
+    );
   }
 
-  final currentCase = e.cases[index];
+  compileCases(e.cases, 0);
 
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) => patternMatchAndBindGuarded(
-      ctx,
-      currentCase.guardedPattern,
-      switchValue,
-    ),
-    thenBranch: (ctx, rt) {
-      final v = compileExpression(
-        currentCase.expression,
-        ctx,
-        boundType,
-      ).boxIfNeeded(ctx);
-      types.add(v.type);
-      vRef.setValue(ctx, v);
-      return StatementInfo(-1);
-    },
-    elseBranch: (ctx, rt) {
-      _compileCase(ctx, e, switchValue, vRef, types, index + 1, boundType);
-      return StatementInfo(-1);
-    },
-    source: currentCase,
-  );
+  var resultType = resultTypes.isEmpty
+      ? CoreTypes.dynamic.ref(ctx)
+      : resultTypes.length == 1
+      ? resultTypes.first
+      : TypeRef.commonBaseType(ctx, resultTypes.toSet());
+  // Same greatest-closure rule as `?:`: when the arms' join doesn't fit the
+  // context's greatest closure S but every arm does, the type is S.
+  if (bound != null && ctx.inferenceUpdate3(e)) {
+    final s = ctx.typeSystem.greatestClosure(bound);
+    if (!resultType.isAssignableTo(ctx, s, forceAllowDynamic: false) &&
+        resultTypes.every(
+          (type) => type.isAssignableTo(ctx, s, forceAllowDynamic: false),
+        )) {
+      resultType = s;
+    }
+  }
+  return Variable.of(ctx, resultSsa, resultType, rep: ValueRep.boxed);
 }

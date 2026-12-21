@@ -1,6 +1,8 @@
+import '../helpers/captures.dart';
+import '../helpers/return.dart';
+import '../builtins.dart';
+import '../reference.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
@@ -11,40 +13,21 @@ import 'package:dart_eval/src/eval/compiler/statement/continue.dart';
 import 'package:dart_eval/src/eval/compiler/statement/do.dart';
 import 'package:dart_eval/src/eval/compiler/statement/for.dart';
 import 'package:dart_eval/src/eval/compiler/statement/if.dart';
+import 'package:dart_eval/src/eval/compiler/statement/labeled.dart';
 import 'package:dart_eval/src/eval/compiler/statement/pattern_variable_declaration.dart';
 import 'package:dart_eval/src/eval/compiler/statement/return.dart';
 import 'package:dart_eval/src/eval/compiler/statement/switch.dart';
 import 'package:dart_eval/src/eval/compiler/statement/try.dart';
 import 'package:dart_eval/src/eval/compiler/statement/variable_declaration.dart';
 import 'package:dart_eval/src/eval/compiler/statement/while.dart';
+import 'package:dart_eval/src/eval/compiler/statement/yield.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
 
 import 'block.dart';
 
 StatementInfo compileStatement(
   Statement s,
-  AlwaysReturnType? expectedReturnType,
-  CompilerContext ctx, {
-  bool skipClassBoxing = false,
-}) {
-  final previousSourceNode = ctx.currentSourceNode;
-  ctx.currentSourceNode = s;
-  try {
-    return _compileStatement(
-      s,
-      expectedReturnType,
-      ctx,
-      skipClassBoxing: skipClassBoxing,
-    );
-  } finally {
-    ctx.currentSourceNode = previousSourceNode;
-  }
-}
-
-StatementInfo _compileStatement(
-  Statement s,
-  AlwaysReturnType? expectedReturnType,
+  TypeRef? expectedReturnType,
   CompilerContext ctx, {
   bool skipClassBoxing = false,
 }) {
@@ -56,14 +39,16 @@ StatementInfo _compileStatement(
         ctx,
         skipClassBoxing: skipClassBoxing,
       );
+    } else if (s is EmptyStatement) {
+      return StatementInfo();
     } else if (s is VariableDeclarationStatement) {
       return compileVariableDeclarationStatement(s, ctx);
     } else if (s is ExpressionStatement) {
       final V = compileExpressionAndDiscardResult(s.expression, ctx);
-      if (V != null && V.type == CoreTypes.never.ref(ctx)) {
-        return StatementInfo(-1, willAlwaysThrow: true);
+      if (V != null && V.type.isBottom) {
+        return markNeverTerminates(ctx);
       }
-      return StatementInfo(-1);
+      return StatementInfo();
     } else if (s is ReturnStatement) {
       return compileReturn(
         ctx,
@@ -71,6 +56,8 @@ StatementInfo _compileStatement(
         expectedReturnType,
         skipClassBoxing: skipClassBoxing,
       );
+    } else if (s is YieldStatement) {
+      return compileYield(ctx, s, expectedReturnType);
     } else if (s is ForStatement) {
       return compileForStatement(s, ctx, expectedReturnType);
     } else if (s is WhileStatement) {
@@ -89,34 +76,38 @@ StatementInfo _compileStatement(
       return compileBreakStatement(s, ctx);
     } else if (s is ContinueStatement) {
       return compileContinueStatement(s, ctx);
+    } else if (s is LabeledStatement) {
+      return compileLabeledStatement(s, ctx, expectedReturnType);
     } else if (s is PatternVariableDeclarationStatement) {
       return compilePatternVariableDeclarationStatement(s, ctx);
     } else if (s is FunctionDeclarationStatement) {
       final decl = s.functionDeclaration;
-      final name = decl.name.lexeme;
-      // Register the name on a reserved slot before compiling the body so
-      // the function can call itself recursively; the closure captures it
-      // like any outer local, and the slot is filled below before any call
-      // can occur at runtime.
-      final reserved = ctx.setLocal(
-        name,
-        BuiltinValue()
-            .push(ctx)
-            .boxIfNeeded(ctx)
-            .copyWith(type: CoreTypes.function.ref(ctx).copyWith(boxed: true)),
-      );
+      if (decl.name.lexeme == '_') {
+        // A local `_` function is a wildcard: compile it, bind nothing.
+        compileFunctionExpression(decl.functionExpression, ctx);
+        return StatementInfo();
+      }
+      final captured = capturesFor(decl).captured.contains(decl);
+      if (captured) {
+        // The self-referencing binding carries the declared signature so
+        // recursive calls resolve the real return type (`sum(n - 1)` in an
+        // `int sum(int n)` body is `int`, not `dynamic`).
+        final signature = ctx.typeFactory.declaredFunctionType(
+          ctx.library,
+          decl.functionExpression.parameters,
+          decl.returnType,
+          decl.functionExpression.typeParameters,
+        );
+        final placeholder = BuiltinValue().push(ctx).copyWith(type: signature);
+        ctx.setLocal(decl.name.lexeme, placeholder).captureBinding(ctx, decl);
+      }
       final variable = compileFunctionExpression(decl.functionExpression, ctx);
-      ctx.pushOp(
-        CopyValue.make(reserved.scopeFrameOffset, variable.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      final fnVar = variable.copyWith(
-        scopeFrameOffset: reserved.scopeFrameOffset,
-        methodReturnType: _localFunctionReturnType(ctx, decl),
-      );
-      fnVar.name = name;
-      ctx.setLocal(name, fnVar);
-      return StatementInfo(-1);
+      if (captured) {
+        IdentifierReference(null, decl.name.lexeme).setValue(ctx, variable);
+      } else {
+        ctx.setLocal(decl.name.lexeme, variable);
+      }
+      return StatementInfo();
     }
   } on Error {
     print('Failed to compile a statement "$s"');
@@ -125,57 +116,59 @@ StatementInfo _compileStatement(
   throw CompileError('Unknown statement type ${s.runtimeType}');
 }
 
+/// Control-flow facts about a compiled statement.
+///
+/// The `willAlwaysX` flags are only set when the statement is guaranteed to
+/// diverge that way on *every* path — used e.g. to decide whether a function
+/// body needs an implicit return appended.
 class StatementInfo {
-  StatementInfo(
-    this.position, {
+  StatementInfo({
     this.willAlwaysReturn = false,
     this.willAlwaysThrow = false,
-  });
+    this.willAlwaysBreak = false,
+    bool? willAlwaysReturnOrThrow,
+  }) : willAlwaysReturnOrThrow =
+           willAlwaysReturnOrThrow ?? (willAlwaysReturn || willAlwaysThrow);
 
-  final int position;
   final bool willAlwaysReturn;
   final bool willAlwaysThrow;
+  final bool willAlwaysBreak;
 
+  /// Every path returns or throws, even when the exit kinds differ.
+  /// Breaks and continues do not satisfy this guarantee.
+  final bool willAlwaysReturnOrThrow;
+
+  bool get canCompleteNormally =>
+      !willAlwaysReturnOrThrow &&
+      !willAlwaysReturn &&
+      !willAlwaysThrow &&
+      !willAlwaysBreak;
+
+  /// Joins the infos of two alternative control-flow paths (e.g. try body vs.
+  /// catch block): a `willAlwaysX` flag survives only if it holds on *both*
+  /// sides, hence `&&` despite the `|` name.
   StatementInfo operator |(StatementInfo other) {
     return StatementInfo(
-      position,
       willAlwaysReturn: willAlwaysReturn && other.willAlwaysReturn,
       willAlwaysThrow: willAlwaysThrow && other.willAlwaysThrow,
+      willAlwaysBreak: willAlwaysBreak && other.willAlwaysBreak,
+      willAlwaysReturnOrThrow:
+          willAlwaysReturnOrThrow && other.willAlwaysReturnOrThrow,
     );
   }
 
   StatementInfo copyWith({
-    int? position,
     bool? willAlwaysReturn,
     bool? willAlwaysThrow,
+    bool? willAlwaysBreak,
+    bool? willAlwaysReturnOrThrow,
   }) {
     return StatementInfo(
-      position ?? this.position,
       willAlwaysReturn: willAlwaysReturn ?? this.willAlwaysReturn,
       willAlwaysThrow: willAlwaysThrow ?? this.willAlwaysThrow,
+      willAlwaysBreak: willAlwaysBreak ?? this.willAlwaysBreak,
+      willAlwaysReturnOrThrow:
+          willAlwaysReturnOrThrow ?? this.willAlwaysReturnOrThrow,
     );
-  }
-}
-
-/// The declared return type of a local function, so a call is typed by it
-/// (`bool isSet(v) => ...; !isSet(x)`). Null keeps `dynamic`: no annotation,
-/// `void`, or a type built from the function's own type parameters. The body
-/// still returns a boxed value, as every closure does.
-ReturnType? _localFunctionReturnType(
-  CompilerContext ctx,
-  FunctionDeclaration decl,
-) {
-  final annotation = decl.returnType;
-  if (annotation == null || decl.functionExpression.typeParameters != null) {
-    return null;
-  }
-  if (annotation is NamedType && annotation.name.lexeme == 'void') {
-    return null;
-  }
-  try {
-    final type = TypeRef.fromAnnotation(ctx, ctx.library, annotation);
-    return AlwaysReturnType(type, type.nullable);
-  } on CompileError {
-    return null;
   }
 }

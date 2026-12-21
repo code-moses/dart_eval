@@ -1,214 +1,259 @@
-import 'dart:math' as math;
-
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/assigned_locals.dart';
+import 'package:dart_eval/src/eval/compiler/variable/binding.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
-import 'package:dart_eval/src/eval/compiler/model/label.dart';
 import 'package:dart_eval/src/eval/compiler/statement/block.dart';
 import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:control_flow_graph/control_flow_graph.dart';
+import 'package:dart_eval/src/eval/ir/exception.dart';
+import 'package:dart_eval/src/eval/ir/flow.dart';
+import 'package:dart_eval/src/eval/ir/types.dart';
 import 'package:dart_eval/src/eval/shared/types.dart';
 
 import '../variable.dart';
+import '../backend/representation.dart';
+import '../values/value_rep.dart';
 
 StatementInfo compileTryStatement(
   TryStatement s,
   CompilerContext ctx,
-  AlwaysReturnType? expectedReturnType,
+  TypeRef? expectedReturnType,
 ) {
-  int jumpOver = -1;
-  final hasFinally = s.finallyBlock != null;
-
-  // Box state of the locals when the try statement starts, which the try
-  // block starts in and which the catch and finally blocks are compiled for
-  final entryState = ctx.saveState();
-
-  // Box state at the end of the finally block, which code after the try
-  // statement continues in
-  ContextSaveState? finallyExitState;
-
-  if (hasFinally) {
-    // The finally block is compiled first; PushFinally runs the try and catch
-    // blocks below as a pseudo-call that returns (or throws) into it.
-    final loc = ctx.pushOp(PushFinally.make(-1), PushFinally.LEN);
-    ctx.beginAllocScope();
-    ctx.pushOp(EnterFinally.make(), EnterFinally.LEN);
-    final completion = Variable.alloc(
-      ctx,
-      CoreTypes.dynamic.ref(ctx),
-      boxed: false,
-    );
-    // Entered from a return, throw, break or continue anywhere in the try and
-    // catch blocks, where the locals may be in any box state
-    _ensureBoxStates(ctx, entryState);
-    // A break/continue out of the finally block drops the pending completion
-    ctx.labels.add(SimpleCompilerLabel());
-    final bodyInfo = compileBlock(s.finallyBlock!, expectedReturnType, ctx);
-    ctx.labels.removeLast();
-    if (!bodyInfo.willAlwaysReturn && !bodyInfo.willAlwaysThrow) {
-      // Resume the pending return or exception of the try/catch block, if any
-      ctx.pushOp(
-        ExitFinally.make(completion.scopeFrameOffset),
-        ExitFinally.LEN,
-      );
-    }
-    ctx.endAllocScope(popValues: true);
-    finallyExitState = ctx.saveState();
-    jumpOver = ctx.pushOp(JumpConstant.make(-1), JumpConstant.LEN);
-    ctx.rewriteOp(loc, PushFinally.make(ctx.out.length), 0);
-    // The try block, compiled after the finally block, runs before it
-    ctx.restoreBoxingState(entryState);
-  }
-
-  final hasCatch = s.catchClauses.isNotEmpty;
-  final tryOp = hasCatch ? ctx.pushOp(Try.make(-1), Try.LEN) : -1;
-
-  final initialState = entryState;
-
-  // Leaves the try or catch block for a break/continue: with a finally block,
-  // run it before jumping on (see [LeaveTry]), in the boxing state the
-  // finally block and the code after the try statement expect.
-  void leaveTry(CompilerContext ctx) {
-    if (hasFinally) {
-      ctx.resolveBranchStateDiscontinuity(initialState);
-      final at = ctx.out.length;
-      ctx.pushOp(LeaveTry.make(at + 1), LeaveTry.LEN);
-      // The jump continues once the finally block ran
-      ctx.restoreBoxingState(finallyExitState!);
-    }
-  }
-
-  ctx.beginAllocScope();
-  ctx.labels.add(
-    CompilerLabel(LabelType.block, -1, (ctx) {
-      ctx.endAllocScopeQuiet();
-      if (hasCatch) {
-        ctx.pushOp(PopCatch.make(), PopCatch.LEN);
-      }
-      leaveTry(ctx);
-      return -1;
-    }),
+  return _compileTry(
+    ctx,
+    expectedReturnType,
+    bodyNode: s.body,
+    catchClauses: s.catchClauses,
+    compileBody: () => compileBlock(s.body, expectedReturnType, ctx),
+    compileFinally: s.finallyBlock == null
+        ? null
+        : () => compileBlock(s.finallyBlock!, expectedReturnType, ctx),
   );
-  final bodyInfo = compileBlock(s.body, expectedReturnType, ctx);
-  ctx.labels.removeLast();
-  ctx.endAllocScope();
+}
 
-  ctx.resolveBranchStateDiscontinuity(initialState);
+/// Shared completion handling for language try statements and await-for cleanup.
+StatementInfo compileTryFinally(
+  CompilerContext ctx,
+  TypeRef? expectedReturnType, {
+  required AstNode bodyNode,
+  required StatementInfo Function() compileBody,
+  required StatementInfo Function() compileFinally,
+}) => _compileTry(
+  ctx,
+  expectedReturnType,
+  bodyNode: bodyNode,
+  catchClauses: const [],
+  compileBody: compileBody,
+  compileFinally: compileFinally,
+);
 
-  if (hasCatch) {
-    ctx.pushOp(PopCatch.make(), PopCatch.LEN);
-  }
-
-  if (s.finallyBlock == null) {
-    jumpOver = ctx.pushOp(JumpConstant.make(-1), JumpConstant.LEN);
-  } else {
-    ctx.pushOp(Return.make(-3), JumpConstant.LEN);
-  }
-
-  if (hasCatch) {
-    ctx.rewriteOp(tryOp, Try.make(ctx.out.length), 0);
-  }
-
-  var catchInfo = StatementInfo(-1);
-  if (s.catchClauses.isNotEmpty) {
-    final state = ctx.saveState();
-    ctx.beginAllocScope();
-    ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
-    final v = Variable.alloc(ctx, CoreTypes.dynamic.ref(ctx), boxed: true);
-    Variable? stackTraceVar;
-    if (s.catchClauses.any((c) => c.stackTraceParameter != null)) {
-      ctx.pushOp(PushCaughtStackTrace.make(), PushCaughtStackTrace.LEN);
-      stackTraceVar = Variable.alloc(
-        ctx,
-        CoreTypes.stackTrace.ref(ctx),
-        boxed: true,
-      );
+StatementInfo _compileTry(
+  CompilerContext ctx,
+  TypeRef? expectedReturnType, {
+  required AstNode bodyNode,
+  required List<CatchClause> catchClauses,
+  required StatementInfo Function() compileBody,
+  StatementInfo Function()? compileFinally,
+}) {
+  final catchBlock = catchClauses.isEmpty
+      ? null
+      : BasicBlock<Operation>([], label: ctx.label('catch'));
+  final finallyBlock = compileFinally == null
+      ? null
+      : BasicBlock<Operation>([], label: ctx.label('finally'));
+  final endBlock = BasicBlock<Operation>([], label: ctx.label('try_end'));
+  final bodyBlock = BasicBlock<Operation>([], label: ctx.label('try_body'));
+  final outerState = ctx.saveState();
+  final pendingJumps = [
+    if (finallyBlock != null)
+      for (final label in ctx.labels)
+        if (label.jumpStates case final targets?
+            when label.exceptionDepth <= ctx.exceptionDepth)
+          for (final states in targets.values) (states, states.length),
+  ];
+  final captureSlots = <(int, String), ExceptionSlot>{};
+  // Mutable bindings crossing a handler boundary live in typed frame slots.
+  // An exception can leave between any two operations, so edge phi copies
+  // cannot preserve the current value of a binding.
+  for (var frame = 0; frame < ctx.locals.length; frame++) {
+    for (final entry in ctx.locals[frame].entries.toList()) {
+      final binding = entry.value;
+      final current = binding.current;
+      if (binding.captureCell case final cell?) {
+        final slot = ExceptionSlot(
+          ctx.svar('handler_cell').name,
+          MachineRepresentation.object,
+        );
+        captureSlots[(frame, entry.key)] = slot;
+        ctx.pushOp(StoreExceptionSlot(slot, cell));
+        binding.storeInExceptionSlot(slot);
+      } else if (binding.storage is! ExceptionSlotStorage) {
+        final slot = ExceptionSlot(
+          ctx.svar('handler_local').name,
+          current.representation,
+        );
+        ctx.pushOp(StoreExceptionSlot(slot, current.ssa));
+        binding.storeInExceptionSlot(slot);
+      }
     }
-    // Entered from anywhere in the try block, where the locals may be in any
-    // box state
-    _ensureBoxStates(ctx, initialState);
-    ctx.caughtExceptions.add(v);
-    ctx.labels.add(
-      CompilerLabel(LabelType.block, -1, (ctx) {
-        ctx.endAllocScopeQuiet();
-        leaveTry(ctx);
-        return -1;
-      }),
+  }
+  final initialState = ctx.saveState();
+  // A local the try body may have reassigned: on the exceptional edge into
+  // `catch`/`finally` its slot may hold the written value, so handler entry
+  // demotes it to its declared type with facts cleared.
+  final tryAssigned = assignedLocalNames([bodyNode]);
+  final finallyAssigned = catchClauses.isEmpty
+      ? tryAssigned
+      : assignedLocalNames([bodyNode, ...catchClauses]);
+
+  void restoreBindings({
+    ContextSaveState? flowInto,
+    bool leaving = false,
+    Set<String>? demoted,
+  }) {
+    ctx.restoreState(leaving ? outerState : (flowInto ?? initialState));
+    if (!leaving) {
+      for (final name in demoted ?? tryAssigned) {
+        final binding = ctx.lookupBinding(name);
+        if (binding == null) continue;
+        final value = binding.current.withType(binding.declaredType);
+        // The epoch bump invalidates condition records another local holds
+        // on this one (`b` recorded `x` non-null; `x` reassigned in the try
+        // body can't be relied on once an exception may have left midway).
+        binding.rebind(value.withFacts(value.facts.cleared()));
+        binding.current.writeEpoch = value.writeEpoch + 1;
+      }
+    }
+    for (var frame = 0; frame < ctx.locals.length; frame++) {
+      for (final entry in ctx.locals[frame].entries.toList()) {
+        final binding = entry.value;
+        final current = binding.current;
+        final cellSlot = captureSlots[(frame, entry.key)];
+        final slot =
+            cellSlot ??
+            switch (initialState.locals[frame][entry.key]!.storage) {
+              ExceptionSlotStorage s => s.slot,
+              _ => null,
+            };
+        if (slot == null) continue;
+        final loaded = cellSlot == null
+            ? current.ssa
+            : entry.value.captureCell!;
+        ctx.pushOp(LoadExceptionSlot(loaded, slot));
+      }
+    }
+  }
+
+  ctx.pushOp(
+    EnterTry(
+      catchTarget: catchBlock?.label,
+      finallyTarget: finallyBlock?.label,
+    ),
+  );
+  ctx.pushOp(Jump(bodyBlock.label!));
+  final entry = ctx.flushBlock();
+  final parent = ctx.builder;
+  ctx.builder.link(entry, bodyBlock);
+  if (catchBlock != null) ctx.builder.link(entry, catchBlock);
+  if (finallyBlock != null) ctx.builder.link(entry, finallyBlock);
+  ctx.builder = BasicBlockBuilder(ctx.activeGraph, [bodyBlock], parent);
+  ctx.exceptionDepth++;
+  bool completes(StatementInfo info) => info.canCompleteNormally;
+  void finishProtected(StatementInfo info) {
+    if (completes(info)) {
+      ctx.pushOp(LeaveTry());
+      ctx.pushOp(Jump((finallyBlock ?? endBlock).label!));
+      final tail = ctx.flushBlock();
+      ctx.builder.link(tail, finallyBlock ?? endBlock);
+    } else if (ctx.blockCode.isNotEmpty) {
+      ctx.flushBlock();
+    }
+  }
+
+  final bodyInfo = compileBody();
+  final bodyExitState = completes(bodyInfo) ? ctx.saveState() : null;
+  finishProtected(bodyInfo);
+  var catchInfo = StatementInfo(willAlwaysThrow: true);
+  ContextSaveState? catchExitState;
+  if (catchBlock != null) {
+    ctx.builder = BasicBlockBuilder(ctx.activeGraph, [catchBlock], parent);
+    restoreBindings();
+    ctx.beginScope();
+    final exception = Variable.ssa(
+      ctx,
+      CaughtException(ctx.svar('exception')),
+      CoreTypes.dynamic.ref(ctx),
     );
+    ctx.caughtExceptionTargets.add(catchBlock.label!);
     catchInfo = _compileCatchClause(
       ctx,
-      s.catchClauses,
+      catchClauses,
       0,
-      v,
-      stackTraceVar,
+      exception,
       expectedReturnType,
     );
-    ctx.labels.removeLast();
-    ctx.caughtExceptions.removeLast();
-    ctx.endAllocScope();
-    ctx.resolveBranchStateDiscontinuity(state);
-    if (s.finallyBlock != null) {
-      ctx.pushOp(Return.make(-3), Return.LEN);
+    ctx.caughtExceptionTargets.removeLast();
+    ctx.endScope();
+    catchExitState = completes(catchInfo) ? ctx.saveState() : null;
+    finishProtected(catchInfo);
+  }
+  StatementInfo? finalInfo;
+  ContextSaveState? finallyEntryState;
+  ContextSaveState? finallyExitState;
+  if (finallyBlock != null) {
+    // Jumps originating in this finally do not execute it a second time.
+    final crossingJumps = [
+      for (final (states, start) in pendingJumps) ...states.skip(start),
+    ];
+    ctx.builder = BasicBlockBuilder(ctx.activeGraph, [finallyBlock], parent);
+    restoreBindings(demoted: finallyAssigned);
+    finallyEntryState = ctx.saveState();
+    finalInfo = compileFinally!();
+    if (completes(finalInfo)) {
+      finallyExitState = ctx.saveState();
+      for (final state in crossingJumps) {
+        state.applyFinallyWrites(
+          ctx,
+          finallyEntryState,
+          finallyExitState,
+          bodyNode,
+          finallyAssigned,
+        );
+      }
+      final normalCompletion =
+          completes(bodyInfo) || catchBlock != null && completes(catchInfo);
+      ctx.pushOp(ResumeCompletion(terminal: !normalCompletion));
+      if (normalCompletion) ctx.pushOp(Jump(endBlock.label!));
+      final tail = ctx.flushBlock();
+      if (normalCompletion) ctx.builder.link(tail, endBlock);
+    } else if (ctx.blockCode.isNotEmpty) {
+      ctx.flushBlock();
     }
   }
-
-  final catchJumpOver = s.catchClauses.isNotEmpty && s.finallyBlock == null
-      ? ctx.pushOp(JumpConstant.make(-1), JumpConstant.LEN)
-      : -1;
-
-  ctx.rewriteOp(jumpOver, JumpConstant.make(ctx.out.length), 0);
-  if (catchJumpOver != -1) {
-    ctx.rewriteOp(catchJumpOver, JumpConstant.make(ctx.out.length), 0);
-  }
-
-  // Every path out of a try statement with a finally block goes through it
-  if (finallyExitState != null) {
-    ctx.restoreBoxingState(finallyExitState);
-  }
-
-  return bodyInfo | catchInfo.copyWith(willAlwaysThrow: false);
-}
-
-/// Emit ops bringing the locals of the current frame into the box state of
-/// [state], whatever state they are in at runtime.
-void _ensureBoxStates(CompilerContext ctx, ContextSaveState state) {
-  // Locals before the innermost closure or closed scope live in other frames
-  final firstFrame = math.max(0, state.scopeDoesClose.lastIndexOf(true));
-  for (var i = firstFrame; i < state.locals.length; i++) {
-    for (final local in state.locals[i].values) {
-      final kind = _boxKind(ctx, local);
-      if (kind == null || local.scopeFrameOffset < 0) {
-        continue;
-      }
-      ctx.pushOp(
-        EnsureBoxState.make(local.scopeFrameOffset, local.boxed, kind),
-        EnsureBoxState.LEN,
+  ctx.exceptionDepth--;
+  ctx.builder.float(endBlock);
+  ctx.builder = BasicBlockBuilder(ctx.activeGraph, [endBlock], parent);
+  restoreBindings(leaving: true);
+  // The flow state reaching `endBlock` is the join of the normal-completion
+  // edges — the try body and each completing catch. An exceptional edge
+  // rethrows out of `finally`; it never arrives here.
+  final normalExits = [?bodyExitState, ?catchExitState];
+  if (finallyEntryState != null && finallyExitState != null) {
+    for (final state in normalExits) {
+      state.applyFinallyWrites(
+        ctx,
+        finallyEntryState,
+        finallyExitState,
+        bodyNode,
+        finallyAssigned,
       );
     }
   }
-}
-
-/// The [EnsureBoxState] kind for a local, or null if its representation
-/// never changes (it is always boxed) or cannot be restored at runtime.
-int? _boxKind(CompilerContext ctx, Variable local) {
-  final type = local.type;
-  if (type == CoreTypes.int.ref(ctx)) return EnsureBoxState.kindInt;
-  if (type == CoreTypes.double.ref(ctx)) return EnsureBoxState.kindDouble;
-  if (type == CoreTypes.num.ref(ctx)) return EnsureBoxState.kindNum;
-  if (type == CoreTypes.bool.ref(ctx)) return EnsureBoxState.kindBool;
-  if (type == CoreTypes.string.ref(ctx)) return EnsureBoxState.kindString;
-  if (type == CoreTypes.list.ref(ctx)) {
-    // Boxing a list with unboxed elements also boxes the elements, which
-    // needs a copy; such lists are left alone.
-    if (type.specifiedTypeArgs.isNotEmpty && !type.specifiedTypeArgs[0].boxed) {
-      return null;
-    }
-    return EnsureBoxState.kindList;
-  }
-  if (type == CoreTypes.map.ref(ctx)) return EnsureBoxState.kindMap;
-  if (type == CoreTypes.set.ref(ctx)) return EnsureBoxState.kindSet;
-  return null;
+  ctx.mergeBranchState(normalExits, includeCurrent: false);
+  if (finalInfo != null && !completes(finalInfo)) return finalInfo;
+  return catchBlock == null ? bodyInfo : bodyInfo | catchInfo;
 }
 
 // Catch clauses are compiled into a single effective catch clause
@@ -218,22 +263,16 @@ StatementInfo _compileCatchClause(
   List<CatchClause> clauses,
   int index,
   Variable exceptionVar,
-  Variable? stackTraceVar,
-  AlwaysReturnType? expectedReturnType,
+  TypeRef? expectedReturnType,
 ) {
   final catchClause = clauses[index];
   final exceptionType = catchClause.exceptionType;
 
-  void bindStackTrace() {
-    final stackTraceParameter = catchClause.stackTraceParameter;
-    if (stackTraceParameter != null) {
-      ctx.setLocal(stackTraceParameter.name.lexeme, stackTraceVar!);
-    }
-  }
-
   if (exceptionType == null) {
-    ctx.setLocal(catchClause.exceptionParameter!.name.lexeme, exceptionVar);
-    bindStackTrace();
+    if (catchClause.exceptionParameter != null) {
+      _bindException(ctx, catchClause, exceptionVar, exceptionVar.type);
+    }
+    _bindStackTrace(ctx, catchClause);
     return compileBlock(catchClause.body, expectedReturnType, ctx);
   }
   final slot = TypeRef.fromAnnotation(ctx, ctx.library, exceptionType);
@@ -241,35 +280,36 @@ StatementInfo _compileCatchClause(
     ctx,
     expectedReturnType,
     condition: (ctx) {
-      ctx.pushOp(
-        IsType.make(
-          exceptionVar.scopeFrameOffset,
-          ctx.typeRefIndexMap[slot]!,
+      return Variable.ssa(
+        ctx,
+        IsType(
+          ctx.svar('is_exception_type'),
+          exceptionVar.ssa,
+          ctx.runtimeTypes.idOf(slot),
           false,
         ),
-        IsType.length,
+        CoreTypes.bool.ref(ctx),
+        rep: ValueRep.bool,
       );
-      return Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
     },
     thenBranch: (ctx, expectedReturnType) {
       if (catchClause.exceptionParameter != null) {
-        ctx.setLocal(
-          catchClause.exceptionParameter!.name.lexeme,
-          exceptionVar.copyWith(type: slot),
-        );
+        _bindException(ctx, catchClause, exceptionVar, slot);
       }
-      bindStackTrace();
+      _bindStackTrace(ctx, catchClause);
       return compileBlock(catchClause.body, expectedReturnType, ctx);
     },
     elseBranch: clauses.length <= index + 1
-        ? null
+        ? (ctx, _) {
+            ctx.pushOp(Rethrow(ctx.caughtExceptionTargets.last));
+            return StatementInfo(willAlwaysThrow: true);
+          }
         : (ctx, expectedReturnType) {
             return _compileCatchClause(
               ctx,
               clauses,
               index + 1,
               exceptionVar,
-              stackTraceVar,
               expectedReturnType,
             );
           },
@@ -277,4 +317,41 @@ StatementInfo _compileCatchClause(
   );
 }
 
-///
+void _bindException(
+  CompilerContext ctx,
+  CatchClause clause,
+  Variable exception,
+  TypeRef type,
+) {
+  // Assigning to a catch parameter must not replace the value of `rethrow`.
+  // A `_` catch parameter is a wildcard: non-binding.
+  if (clause.exceptionParameter!.name.lexeme != '_') {
+    ctx.setLocal(
+      clause.exceptionParameter!.name.lexeme,
+      Variable.ssa(
+        ctx,
+        Assign(
+          ctx.svar('catch_parameter'),
+          (exception.binding?.read(ctx) ?? exception).ssa,
+        ),
+        type,
+        rep: ValueRep.boxed,
+      ),
+    );
+  }
+}
+
+void _bindStackTrace(CompilerContext ctx, CatchClause clause) {
+  final parameter = clause.stackTraceParameter;
+  if (parameter != null && parameter.name.lexeme != '_') {
+    ctx.setLocal(
+      parameter.name.lexeme,
+      Variable.ssa(
+        ctx,
+        CaughtStackTrace(ctx.svar('stack_trace')),
+        CoreTypes.stackTrace.ref(ctx),
+        rep: ValueRep.boxed,
+      ),
+    );
+  }
+}

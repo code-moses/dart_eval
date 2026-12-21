@@ -1,79 +1,75 @@
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/null_shorting.dart';
-import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
+import 'package:dart_eval/src/eval/compiler/expression/dot_shorthand.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/equality.dart';
-import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
+import 'package:dart_eval/src/eval/compiler/expression/null_aware.dart';
 import 'package:dart_eval/src/eval/compiler/reference.dart';
-import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
-import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
-import 'package:dart_eval/dart_eval_bridge.dart';
 
+import '../type.dart';
 import '../variable.dart';
+import '../invocation/resolver.dart';
 
 Reference compileIndexExpressionAsReference(
   IndexExpression e,
   CompilerContext ctx, {
-  Variable? cascadeTarget,
+  TypeRef? bound,
 }) {
-  final value = cascadeTarget ?? compileExpression(e.realTarget, ctx);
-  final index = compileExpression(e.index, ctx);
-  return IndexedReference(value, index);
+  final value = e.isCascaded
+      ? ctx.cascadeTarget!
+      : compileExpression(
+          e.realTarget,
+          ctx,
+          containsLeadingShorthand(e.realTarget) ? bound : null,
+        );
+  return compileIndexReference(e, ctx, value);
+}
+
+/// Compile the index once, after resolving its operator's parameter context.
+IndexedReference compileIndexReference(
+  IndexExpression expression,
+  CompilerContext ctx,
+  Variable receiver,
+) {
+  final pin = extensionPinOf(ctx, expression.realTarget, receiver.type);
+  final context = CallResolver(ctx).operatorParameterType(
+    receiver.type,
+    expression.inGetterContext() ? '[]' : '[]=',
+    0,
+    source: expression,
+    extensionPin: pin,
+  );
+  return IndexedReference(
+    receiver,
+    compileExpression(expression.index, ctx, context),
+    lexicalSuper: expression.realTarget is SuperExpression,
+    extensionPin: pin,
+  );
 }
 
 Variable compileIndexExpression(
   IndexExpression e,
-  CompilerContext ctx, {
-  Variable? cascadeTarget,
-}) {
-  if (isUnguardedNullAware(ctx, e)) {
-    return _compileNullAwareIndex(e, ctx, cascadeTarget: cascadeTarget);
+  CompilerContext ctx, [
+  TypeRef? bound,
+]) {
+  // `e1?[e2]` and continuations on a null-shorted chain (`a?.b[0]`): a null
+  // target nulls the whole expression — the index is compiled inside the
+  // non-null branch so it is not evaluated when the target is null.
+  if (isNullShortedSelector(e)) {
+    final target = e.isCascaded
+        ? ctx.cascadeTarget!
+        : compileExpression(
+            e.realTarget,
+            ctx,
+            containsLeadingShorthand(e.realTarget) ? bound : null,
+          );
+    return emitNullGuard(
+      ctx,
+      target,
+      (t) => compileIndexReference(e, ctx, t).getValue(ctx, e),
+      source: e,
+      receiverExpression: e.realTarget,
+      narrow: e.question != null,
+    );
   }
-  return compileIndexExpressionAsReference(
-    e,
-    ctx,
-    cascadeTarget: cascadeTarget,
-  ).getValue(ctx);
-}
-
-/// Compiles a null-aware index access (`target?[index]`): evaluates to null
-/// when the target is null, otherwise to `target[index]`.
-Variable _compileNullAwareIndex(
-  IndexExpression e,
-  CompilerContext ctx, {
-  Variable? cascadeTarget,
-}) {
-  final target = (cascadeTarget ?? compileExpression(e.realTarget, ctx))
-      .boxIfNeeded(ctx);
-
-  var out = BuiltinValue().push(ctx).boxIfNeeded(ctx);
-  // If the target is statically known to be null, the access is always null
-  if (target.concreteTypes.length == 1 &&
-      target.concreteTypes[0] == CoreTypes.nullType.ref(ctx)) {
-    return out;
-  }
-
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) => checkNotEqual(ctx, target, out),
-    thenBranch: (ctx, rt) {
-      final index = compileExpression(e.index, ctx);
-      final V = IndexedReference(target, index).getValue(ctx).boxIfNeeded(ctx);
-      out = out.copyWith(
-        type: V.type.copyWith(nullable: true),
-        concreteTypes: [],
-      );
-      ctx.pushOp(
-        CopyValue.make(out.scopeFrameOffset, V.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      return StatementInfo(-1);
-    },
-    source: e,
-  );
-
-  return out;
+  return compileIndexExpressionAsReference(e, ctx, bound: bound).getValue(ctx);
 }

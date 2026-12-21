@@ -48,12 +48,8 @@ class NotReferencableError extends CompileError {
   }
 }
 
-class PrefixError extends CompileError {
-  const PrefixError({AstNode? node, int? library, CompilerContext? context})
-    : super("[internal] unexpected prefix", node, library, context);
-
-  @override
-  String toString() {
-    return 'PrefixError: $message';
-  }
+/// A member lookup found no declaration — caught by `tryX` probes that
+/// map "absent" to `null` rather than failing compilation.
+class UnknownMemberError extends CompileError {
+  const UnknownMemberError(super.message, [super.node]);
 }

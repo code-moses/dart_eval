@@ -2,60 +2,57 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/null_check.dart';
-import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
-import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/promotion.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
 import 'package:dart_eval/src/eval/shared/types.dart';
+import '../helpers/type_check.dart';
 
 Variable compileIsExpression(IsExpression e, CompilerContext ctx) {
   var V = compileExpression(e.expression, ctx);
   final slot = TypeRef.fromAnnotation(ctx, ctx.library, e.type);
   final not = e.notOperator != null;
+  final runtimeType = V.type.erasedExtensionType;
+  final runtimeSlot = slot.erasedExtensionType;
 
-  V.inferType(ctx, slot);
+  // `x is S` narrows only when `S` is a subtype of the operand's type.
+  Expression target = e.expression;
+  while (target is ParenthesizedExpression) {
+    target = target.expression;
+  }
+  if ((target is! ThisExpression || thisPromotionEnabled(ctx, e)) &&
+      canPromoteTo(ctx, slot, V.type, e)) {
+    V.inferType(ctx, slot);
+  }
 
   /// If the type is definitely a subtype of the slot, we can just return true.
-  /// A nullable static type may still hold null at runtime, so unless the slot
-  /// accepts null too the test must be performed at runtime.
-  if ((!V.type.nullable || slot.nullable) &&
-      V.type.isAssignableTo(ctx, slot, forceAllowDynamic: false)) {
+  if (runtimeSlot is! FunctionTypeRef &&
+      runtimeSlot is! RecordTypeRef &&
+      runtimeType.isAssignableTo(ctx, runtimeSlot, forceAllowDynamic: false)) {
     return BuiltinValue(boolval: !not).push(ctx);
+  }
+
+  // No runtime value inhabits Never or a type parameter bounded by it.
+  if (slot.isBottom) {
+    return BuiltinValue(boolval: not).push(ctx);
+  }
+
+  /// Leaf-`Null` disjointness the analyzer folds statically: `x is Null`
+  /// with a provably non-nullable `x`, and `x is T` where `x` is statically
+  /// `Null` but `Null` isn't a `T`, are both statically `false` — flow
+  /// analysis then treats that edge of a branch as unreachable.
+  /// A bare type parameter can instantiate to a nullable type, so its
+  /// null membership must be checked in the runtime type environment.
+  final definitelyFalse = runtimeSlot.isSpec(CoreTypes.nullType)
+      ? !runtimeType.hasNullableRepresentation && !runtimeType.isTypeParameter
+      : runtimeType.isSpec(CoreTypes.nullType) &&
+            !runtimeSlot.isTypeParameter &&
+            !CoreTypes.nullType.ref(ctx).isAssignableTo(ctx, runtimeSlot);
+  if (definitelyFalse) {
+    return BuiltinValue(boolval: not).push(ctx);
   }
 
   V = V.boxIfNeeded(ctx);
 
-  if (slot.nullable) {
-    // `null is T?` evaluates to true, but the IsType op has no nullability
-    // awareness, so only run the type test when the value is non-null.
-    final outVar = BuiltinValue(boolval: !not).push(ctx);
-    final boxedV = V;
-    macroBranch(
-      ctx,
-      null,
-      condition: (ctx) => compileNotNullCheck(ctx, boxedV),
-      thenBranch: (ctx, rt) {
-        ctx.pushOp(
-          IsType.make(boxedV.scopeFrameOffset, ctx.typeRefIndexMap[slot]!, not),
-          IsType.length,
-        );
-        final vIs = Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
-        ctx.pushOp(
-          CopyValue.make(outVar.scopeFrameOffset, vIs.scopeFrameOffset),
-          CopyValue.LEN,
-        );
-        return StatementInfo(-1);
-      },
-    );
-    return outVar;
-  }
-
-  /// Otherwise do a runtime test
-  ctx.pushOp(
-    IsType.make(V.scopeFrameOffset, ctx.typeRefIndexMap[slot]!, not),
-    IsType.length,
-  );
-  return Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
+  return compileTypeTest(ctx, V, slot, negated: not, source: e);
 }

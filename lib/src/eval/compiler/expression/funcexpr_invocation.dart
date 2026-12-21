@@ -1,25 +1,50 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/closure.dart';
-import 'package:dart_eval/src/eval/compiler/reference.dart';
+import 'package:dart_eval/src/eval/compiler/expression/null_aware.dart';
+import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
+import '../invocation/call.dart';
+import '../invocation/resolver.dart';
 
 /// Compile a [FunctionExpressionInvocation]
 Variable compileFunctionExpressionInvocation(
   FunctionExpressionInvocation e,
   CompilerContext ctx,
+  TypeRef? bound,
 ) {
-  Reference? target;
-  Variable? fallback;
+  Variable invoke(Variable fn) => CallResolver(ctx).invokeValue(
+    CallSite(
+      shape: CallShape.fromArgumentList(
+        e.argumentList,
+        e.typeArguments?.arguments.toList(),
+      ),
+      source: e,
+      context: bound,
+    ),
+    callee: fn,
+  );
 
-  // Using a reference allows us to potentially optimize to static dispatch, if the exact function
-  // is known at compile-time
-  if (canReference(e.function)) {
-    target = compileExpressionAsReference(e.function, ctx);
-  } else {
-    fallback = compileExpression(e.function, ctx);
+  // `f?.(args)` — a callee on a null-shorted chain (`a?.fn()(args)`) nulls
+  // the whole expression; the arguments are not evaluated.
+  if (isNullShorted(e.function)) {
+    final fn = compileExpression(e.function, ctx);
+    return emitNullGuard(ctx, fn, invoke, source: e);
   }
 
-  return invokeClosure(ctx, target, fallback, e.argumentList).result;
+  // Preserve the reference's static type when invoking a named function value.
+  if (canReference(e.function)) {
+    return CallResolver(ctx).invokeValue(
+      CallSite(
+        shape: CallShape.fromArgumentList(
+          e.argumentList,
+          e.typeArguments?.arguments.toList(),
+        ),
+        source: e,
+        context: bound,
+      ),
+      ref: compileExpressionAsReference(e.function, ctx),
+    );
+  }
+  return invoke(compileExpression(e.function, ctx));
 }

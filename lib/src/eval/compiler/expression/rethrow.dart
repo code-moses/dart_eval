@@ -1,14 +1,10 @@
+import 'package:dart_eval/src/eval/ir/flow.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
-import 'package:dart_eval/src/eval/compiler/type.dart';
 
 Variable compileRethrowExpression(CompilerContext ctx, RethrowExpression e) {
-  ctx.pushOp(
-    Rethrow.make(ctx.caughtExceptions.last.scopeFrameOffset),
-    Rethrow.LEN,
-  );
-  return Variable(-1, CoreTypes.never.ref(ctx), boxed: true);
+  final result = Variable.never(ctx);
+  ctx.pushOp(Rethrow(ctx.caughtExceptionTargets.last));
+  return result;
 }

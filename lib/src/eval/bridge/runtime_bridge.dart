@@ -1,6 +1,9 @@
 // ignore_for_file: non_constant_identifier_names
 
 import 'package:dart_eval/dart_eval_bridge.dart';
+import 'package:dart_eval/stdlib/core.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_instance.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_interop.dart';
 
 /// A bridge class can be extended inside the dart_eval VM and used both in
 /// and outside of it.
@@ -9,34 +12,63 @@ mixin $Bridge<T> on Object implements $Value, $Instance {
 
   void $bridgeSet(String identifier, $Value value);
 
+  /// Resolves Object members against the bridge's native superclass.
+  /// Callers supply lexical super delegates to avoid guest dispatch recursion.
+  $Value? $bridgeGetObject(
+    String identifier, {
+    required int Function() hashCode,
+    required bool Function(Object?) equals,
+    required String Function() toString,
+  }) {
+    switch (identifier) {
+      case 'hashCode':
+        return $int(hashCode());
+      case '==':
+      case '!=':
+        return $Function((runtime, target, r, s, c) {
+          if (TypedInterop.callableCount(c) != 1) {
+            throw ArgumentError('Expected one argument');
+          }
+          final result = equals(
+            TypedInterop.exportExternal(r, runtime: runtime),
+          );
+          return $bool(identifier == '==' ? result : !result);
+        });
+      case 'toString':
+        return $Function((runtime, target, r, s, c) {
+          if (TypedInterop.callableCount(c) != 0) {
+            throw ArgumentError('Expected no arguments');
+          }
+          return $String(toString());
+        });
+    }
+    return null;
+  }
+
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
-    try {
-      return Runtime.bridgeData[this]!.subclass!.$getProperty(
-        runtime,
-        identifier,
-      );
-    } on UnimplementedError catch (_) {
-      return $bridgeGet(identifier);
-    }
+    final subclass = Runtime.bridgeData[this]!.subclass;
+    return subclass == null
+        ? $bridgeGet(identifier)
+        : subclass.$getProperty(runtime, identifier);
   }
 
   @override
   void $setProperty(Runtime runtime, String identifier, $Value value) {
-    try {
-      return Runtime.bridgeData[this]!.subclass!.$setProperty(
-        runtime,
-        identifier,
-        value,
-      );
-    } on UnimplementedError catch (_) {
+    final subclass = Runtime.bridgeData[this]!.subclass;
+    if (subclass == null) {
       $bridgeSet(identifier, value);
+    } else {
+      subclass.$setProperty(runtime, identifier, value);
     }
   }
 
   dynamic $_get(String prop) {
     final runtime = Runtime.bridgeData[this]!.runtime;
-    return ($getProperty(runtime, prop) as $Value).$reified;
+    return TypedInterop.exportExternal(
+      $getProperty(runtime, prop),
+      runtime: runtime,
+    );
   }
 
   void $_set(String prop, $Value value) {
@@ -46,10 +78,23 @@ mixin $Bridge<T> on Object implements $Value, $Instance {
 
   dynamic $_invoke(String method, List<$Value?> args) {
     final runtime = Runtime.bridgeData[this]!.runtime;
-    return ($getProperty(runtime, method) as EvalFunction).call(runtime, this, [
-      this,
-      ...args,
-    ])?.$reified;
+    final subclass = Runtime.bridgeData[this]!.subclass;
+    if (subclass is TypedInstance) {
+      return TypedInterop.exportExternal(
+        subclass.invokeBridge(method, args, runtime: runtime),
+        runtime: runtime,
+      );
+    }
+    return TypedInterop.exportExternal(
+      ($getProperty(runtime, method) as EvalFunction).call(
+        runtime,
+        this,
+        args.isEmpty ? null : args[0],
+        args.length > 1 ? args[1] : null,
+        args.length < 3 ? args.length : args.sublist(2),
+      ),
+      runtime: runtime,
+    );
   }
 
   @override
@@ -63,7 +108,8 @@ mixin $Bridge<T> on Object implements $Value, $Instance {
   @override
   int $getRuntimeType(Runtime runtime) {
     final data = Runtime.bridgeData[this]!;
-    return data.subclass?.$getRuntimeType(runtime) ?? data.$runtimeType;
+    return data.subclass?.$getRuntimeType(runtime) ??
+        runtime.importRuntimeType(data.runtime, data.$runtimeType);
   }
 }
 
@@ -87,27 +133,6 @@ class BridgeSuperShim implements $Instance {
 
   @override
   int $getRuntimeType(Runtime runtime) => bridge.$getRuntimeType(runtime);
-}
-
-class BridgeDelegatingShim implements $Instance {
-  const BridgeDelegatingShim();
-
-  @override
-  $Value? $getProperty(Runtime runtime, String name) =>
-      throw UnimplementedError();
-
-  @override
-  void $setProperty(Runtime runtime, String name, $Value value) =>
-      throw UnimplementedError();
-
-  @override
-  $Bridge get $reified => throw UnimplementedError();
-
-  @override
-  $Bridge get $value => throw UnimplementedError();
-
-  @override
-  int $getRuntimeType(Runtime runtime) => throw UnimplementedError();
 }
 
 class BridgeData {

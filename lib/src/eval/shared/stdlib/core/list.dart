@@ -8,70 +8,76 @@ class $List<E> implements List<E>, $Instance {
   }
 
   static void configureForRuntime(Runtime runtime) {
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.filled',
-      __$List$filled.call,
+      _$List$filled,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.empty',
-      __$List$empty.call,
+      _$List$empty,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.from',
-      __$List$from.call,
+      _$List$from,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.of',
-      __$List$of.call,
+      _$List$of,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.generate',
-      __$List$generate.call,
+      _$List$generate,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.unmodifiable',
-      __$List$unmodifiable.call,
+      _$List$unmodifiable,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.castFrom',
-      __$static$method$castFrom.call,
+      _$static$method$castFrom,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.copyRange',
-      __$static$method$copyRange.call,
+      _$static$method$copyRange,
       isBridge: false,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       $type.spec!.library,
       'List.writeIterable',
-      __$static$method$writeIterable.call,
+      _$static$method$writeIterable,
       isBridge: false,
     );
   }
 
-  late final $Iterable _superclass = $Iterable.wrap($value);
+  late final $Iterable _superclass = $Iterable._listView(
+    $value,
+    runtimeTypeId: _runtimeTypeId,
+    runtime: _runtime,
+  );
 
   static const $type = BridgeTypeRef(CoreTypes.list);
 
   static const $declaration = BridgeClassDef(
     BridgeClassType(
       $type,
-      $extends: BridgeTypeRef(CoreTypes.iterable),
+      $extends: BridgeTypeRef(CoreTypes.iterable, [
+        BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+      ]),
       generics: {'E': BridgeGenericParam()},
     ),
     constructors: {
@@ -198,7 +204,18 @@ class $List<E> implements List<E>, $Instance {
             BridgeParameter(
               'generator',
               BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.function, []),
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(BridgeTypeRef.ref('E')),
+                    params: [
+                      BridgeParameter(
+                        'index',
+                        BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
                 nullable: false,
               ),
               false,
@@ -239,6 +256,13 @@ class $List<E> implements List<E>, $Instance {
     },
     fields: {},
     methods: {
+      'toString': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+        isStatic: false,
+      ),
       'castFrom': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
@@ -1124,82 +1148,164 @@ class $List<E> implements List<E>, $Instance {
   );
 
   /// Wrap an [List] in an [$List]
-  $List.wrap(this.$value);
+  $List.wrap(
+    this.$value, {
+    int? runtimeTypeId,
+    Runtime? runtime,
+    this.isolateGrowable = true,
+    this.isolateReadOnly = false,
+  }) : _runtimeTypeId = runtimeTypeId,
+       _runtime = runtime;
 
-  /// Create a view of a [List] as a [$List] (supports writeback)
-  factory $List.view(List<E> value, $Value Function(E value) mapper) =
-      _$List$view;
+  final int? _runtimeTypeId;
+  final Runtime? _runtime;
+
+  /// Native storage capabilities retained by guest heap snapshots.
+  final bool isolateGrowable;
+  final bool isolateReadOnly;
+
+  // The translated owner descriptor id is stable per (wrapper, runtime) pair;
+  // keep the last translation instead of importing on every element write.
+  Runtime? _checkRuntime;
+  int _checkOwnerType = -1;
+
+  /// Create a lazy canonical view of a host [List] (supports writeback).
+  ///
+  /// The typed VM can index this view directly because every read produces a
+  /// [$Value]. Writes cross the boundary through [$Value.$reified].
+  /// Typed-data lists retain their concrete SDK wrapper and native dispatch.
+  static $Instance view<T>(
+    List<T> value,
+    $Value Function(T value) mapper, {
+    int? runtimeTypeId,
+    Runtime? runtime,
+  }) =>
+      wrapNativeTypedList(value) ??
+      $MappedListView<T>(
+        value,
+        mapper,
+        runtimeTypeId: runtimeTypeId,
+        runtime: runtime,
+      );
 
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case 'length':
         return $int($value.length);
+      case 'toString':
+        return $Closure(__toString.func, this);
       case 'reversed':
-        return $Iterable.wrap($value.reversed);
+        final elementType = runtime.runtimeTypeArgumentAt(
+          $getRuntimeType(runtime),
+          0,
+        );
+        return $Iterable.wrap(
+          $value.reversed,
+          runtime: runtime,
+          runtimeTypeId: elementType == null
+              ? null
+              : runtime.internParameterizedType(CoreTypes.iterable, [
+                  elementType,
+                ]),
+        );
       case 'cast':
-        return __$cast;
+        return $Closure(__$cast.func, this);
       case '[]':
-        return __$indexGet;
+        return $Closure(__$indexGet.func, this);
       case '[]=':
-        return __$indexSet;
+        return $Closure(__$indexSet.func, this);
       case 'add':
-        return __$add;
+        return $Closure(__$add.func, this);
       case 'addAll':
-        return __$addAll;
+        return $Closure(__$addAll.func, this);
       case 'sort':
-        return __$sort;
+        return $Closure(__$sort.func, this);
       case 'shuffle':
-        return __$shuffle;
+        return $Closure(__$shuffle.func, this);
       case 'indexOf':
-        return __$indexOf;
+        return $Closure(__$indexOf.func, this);
       case 'indexWhere':
-        return __$indexWhere;
+        return $Closure(__$indexWhere.func, this);
       case 'lastIndexWhere':
-        return __$lastIndexWhere;
+        return $Closure(__$lastIndexWhere.func, this);
       case 'lastIndexOf':
-        return __$lastIndexOf;
+        return $Closure(__$lastIndexOf.func, this);
       case 'clear':
-        return __$clear;
+        return $Closure(__$clear.func, this);
       case 'insert':
-        return __$insert;
+        return $Closure(__$insert.func, this);
       case 'insertAll':
-        return __$insertAll;
+        return $Closure(__$insertAll.func, this);
       case 'setAll':
-        return __$setAll;
+        return $Closure(__$setAll.func, this);
       case 'remove':
-        return __$remove;
+        return $Closure(__$remove.func, this);
       case 'removeAt':
-        return __$removeAt;
+        return $Closure(__$removeAt.func, this);
       case 'removeLast':
-        return __$removeLast;
+        return $Closure(__$removeLast.func, this);
       case 'removeWhere':
-        return __$removeWhere;
+        return $Closure(__$removeWhere.func, this);
       case 'retainWhere':
-        return __$retainWhere;
+        return $Closure(__$retainWhere.func, this);
       case '+':
-        return __$combine;
+        return $Closure(__$combine.func, this);
       case 'sublist':
-        return __$sublist;
+        return $Closure(__$sublist.func, this);
       case 'getRange':
-        return __$getRange;
+        return $Closure(__$getRange.func, this);
       case 'setRange':
-        return __$setRange;
+        return $Closure(__$setRange.func, this);
       case 'removeRange':
-        return __$removeRange;
+        return $Closure(__$removeRange.func, this);
       case 'fillRange':
-        return __$fillRange;
+        return $Closure(__$fillRange.func, this);
       case 'replaceRange':
-        return __$replaceRange;
+        return $Closure(__$replaceRange.func, this);
       case 'asMap':
-        return __$asMap;
+        return $Closure(__$asMap.func, this);
       default:
         return _superclass.$getProperty(runtime, identifier);
     }
   }
 
   @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
+  int $getRuntimeType(Runtime runtime) {
+    final typeId = _runtimeTypeId;
+    return typeId == null
+        ? runtime.lookupType($type.spec!)
+        : runtime.importRuntimeType(_runtime ?? runtime, typeId);
+  }
+
+  void _checkElement(Runtime runtime, Object? value) {
+    final runtimeTypeId = _runtimeTypeId;
+    if (runtimeTypeId != null) {
+      if (!identical(_checkRuntime, runtime)) {
+        _checkRuntime = runtime;
+        _checkOwnerType = $getRuntimeType(runtime);
+      }
+      runtime.assertTypedTypeArgument(value, _checkOwnerType, 0);
+    }
+  }
+
+  List<E> _checkedElements(Runtime runtime, Iterable values) {
+    final checked = <E>[];
+    for (final value in values) {
+      final boxed = TypedInterop.boxExternal(value, runtime: runtime);
+      _checkElement(runtime, boxed);
+      checked.add(boxed as E);
+    }
+    return checked;
+  }
+
+  Iterable<E> _checkedIterable(Runtime runtime, Iterable values) sync* {
+    for (final value in values) {
+      final boxed = TypedInterop.boxExternal(value, runtime: runtime);
+      _checkElement(runtime, boxed);
+      yield boxed as E;
+    }
+  }
 
   @override
   List get $reified => $value.map((e) => e is $Value ? e.$reified : e).toList();
@@ -1208,13 +1314,17 @@ class $List<E> implements List<E>, $Instance {
   void $setProperty(Runtime runtime, String identifier, $Value value) {
     switch (identifier) {
       case 'first':
+        _checkElement(runtime, value);
         first = value as E;
         break;
       case 'last':
+        _checkElement(runtime, value);
         last = value as E;
         break;
       case 'length':
-        length = value.$value as int;
+        final newLength = value.$value as int;
+        if (newLength > length) _checkElement(runtime, null);
+        length = newLength;
         break;
       default:
         _superclass.$setProperty(runtime, identifier, value);
@@ -1247,11 +1357,39 @@ class $List<E> implements List<E>, $Instance {
 
   @override
   List<R> cast<R>() => $value.cast();
+  static const __toString = $Function(_toString);
+
+  static $Value? _toString(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    return collectionToString(runtime, (target as $List).$value, '[', ']');
+  }
+
   static const __$cast = $Function(_$cast);
-  static $Value? _$cast(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _$cast(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $this = target?.$value as List;
     final $result = $this.cast();
-    return $List.wrap($result);
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final elementType = typeArguments.isEmpty
+        ? runtime.lookupType(CoreTypes.dynamic)
+        : typeArguments.first;
+    return $List.wrap(
+      $result,
+      runtime: runtime,
+      runtimeTypeId: runtime.internParameterizedType(CoreTypes.list, [
+        elementType,
+      ]),
+    );
   }
 
   @override
@@ -1260,10 +1398,12 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$indexGet(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
+    final index = (r as $Value?)?.$value as int;
     final $result = $this[index];
     return $result;
   }
@@ -1274,47 +1414,87 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$indexSet(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
-    final value = args[1];
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final index = (r as $Value?)?.$value as int;
+    final value = (s as $Value?);
+    wrapper._checkElement(runtime, value);
     $this[index] = value;
     return null;
   }
 
   @override
   void add(E value) => $value.add(value);
+  static void $checkedAdd(Runtime runtime, $List wrapper, $Value? value) {
+    wrapper._checkElement(runtime, value);
+    wrapper.$value.add(value);
+  }
+
   static const __$add = $Function(_$add);
-  static $Value? _$add(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as List;
-    final value = args[0];
-    $this.add(value);
+  static $Value? _$add(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    $checkedAdd(runtime, target as $List, r as $Value?);
     return null;
   }
 
   @override
   void addAll(Iterable<E> iterable) => $value.addAll(iterable);
   static const __$addAll = $Function(_$addAll);
-  static $Value? _$addAll(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as List;
-    final iterable = args[0]?.$value as Iterable;
-    $this.addAll(iterable);
+  static $Value? _$addAll(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final iterable = (r as $Value?)?.$value as Iterable;
+    $this.addAll(wrapper._checkedElements(runtime, iterable));
     return null;
   }
 
   @override
   void sort([int Function(E a, E b)? compare]) => $value.sort(compare);
   static const __$sort = $Function(_$sort);
-  static $Value? _$sort(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _$sort(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $this = target?.$value as List;
     final compare =
-        args[0] as EvalFunction? ??
-        $Function(
-          (runtime, target, args) =>
-              $int(Comparable.compare(args[0]?.$value, args[1]?.$value)),
-        );
-    $this.sort((a, b) => compare.call(runtime, null, [a, b])?.$value as int);
+        (r as $Value?) as EvalFunction? ??
+        $Function((runtime, target, r, s, c) {
+          final a = r as $Value?;
+          final b = s as $Value?;
+          final nativeA = TypedInterop.exportExternal(a, runtime: runtime);
+          final nativeB = TypedInterop.exportExternal(b, runtime: runtime);
+          if (nativeA is Comparable && nativeB is Comparable) {
+            return $int(Comparable.compare(nativeA, nativeB));
+          }
+          final comparable = runtime.lookupType(CoreTypes.comparable);
+          if (!runtime.isTypedValueType(a, comparable) ||
+              !runtime.isTypedValueType(b, comparable)) {
+            throw TypeError();
+          }
+          final compareTo =
+              (a as $Instance).$getProperty(runtime, 'compareTo')
+                  as EvalFunction;
+          return compareTo.call(runtime, a, b, null, 1);
+        });
+    $this.sort((a, b) => compare.call(runtime, null, a, b, 2)?.$value as int);
     return null;
   }
 
@@ -1324,10 +1504,12 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$shuffle(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final random = args[0]?.$value as Random?;
+    final random = (r as $Value?)?.$value as Random?;
     $this.shuffle(random);
     return null;
   }
@@ -1338,11 +1520,13 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$indexOf(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final element = args[0];
-    final start = args[1]?.$value as int? ?? 0;
+    final element = (r as $Value?);
+    final start = (s as $Value?)?.$value as int? ?? 0;
     final $result = $this.indexOf(element, start);
     return $int($result);
   }
@@ -1354,13 +1538,15 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$indexWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final test = args[0] as EvalCallable;
-    final start = args[1]?.$value as int? ?? 0;
+    final test = (r as $Value?) as EvalCallable;
+    final start = (s as $Value?)?.$value as int? ?? 0;
     final $result = $this.indexWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
       start,
     );
     return $int($result);
@@ -1373,13 +1559,15 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$lastIndexWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final test = args[0] as EvalCallable;
-    final start = args[1]?.$value as int?;
+    final test = (r as $Value?) as EvalCallable;
+    final start = (s as $Value?)?.$value as int?;
     final $result = $this.lastIndexWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
       start,
     );
     return $int($result);
@@ -1392,11 +1580,13 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$lastIndexOf(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final element = args[0];
-    final start = args[1]?.$value as int?;
+    final element = (r as $Value?);
+    final start = (s as $Value?)?.$value as int?;
     final $result = $this.lastIndexOf(element, start);
     return $int($result);
   }
@@ -1404,7 +1594,13 @@ class $List<E> implements List<E>, $Instance {
   @override
   void clear() => $value.clear();
   static const __$clear = $Function(_$clear);
-  static $Value? _$clear(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _$clear(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $this = target?.$value as List;
     $this.clear();
     return null;
@@ -1413,10 +1609,18 @@ class $List<E> implements List<E>, $Instance {
   @override
   void insert(int index, E element) => $value.insert(index, element);
   static const __$insert = $Function(_$insert);
-  static $Value? _$insert(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
-    final element = args[1];
+  static $Value? _$insert(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final index = (r as $Value?)?.$value as int;
+    final element = (s as $Value?);
+    wrapper._checkElement(runtime, element);
     $this.insert(index, element);
     return null;
   }
@@ -1428,12 +1632,15 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$insertAll(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
-    final iterable = (args[1]?.$value as Iterable);
-    $this.insertAll(index, iterable);
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final index = (r as $Value?)?.$value as int;
+    final iterable = ((s as $Value?)?.$value as Iterable);
+    $this.insertAll(index, wrapper._checkedElements(runtime, iterable));
     return null;
   }
 
@@ -1441,20 +1648,33 @@ class $List<E> implements List<E>, $Instance {
   void setAll(int index, Iterable<E> iterable) =>
       $value.setAll(index, iterable);
   static const __$setAll = $Function(_$setAll);
-  static $Value? _$setAll(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
-    final iterable = args[1]?.$value as Iterable;
-    $this.setAll(index, iterable);
+  static $Value? _$setAll(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final index = (r as $Value?)?.$value as int;
+    final iterable = (s as $Value?)?.$value as Iterable;
+    $this.setAll(index, wrapper._checkedElements(runtime, iterable));
     return null;
   }
 
   @override
   bool remove(Object? value) => $value.remove(value);
   static const __$remove = $Function(_$remove);
-  static $Value? _$remove(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _$remove(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $this = target?.$value as List;
-    final value = args[0];
+    final value = (r as $Value?);
     final $result = $this.remove(value);
     return $bool($result);
   }
@@ -1465,10 +1685,12 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$removeAt(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final index = args[0]?.$value as int;
+    final index = (r as $Value?)?.$value as int;
     final $result = $this.removeAt(index);
     return $result;
   }
@@ -1479,7 +1701,9 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$removeLast(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
     final $result = $this.removeLast();
@@ -1492,12 +1716,14 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$removeWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     $this.removeWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
     );
     return null;
   }
@@ -1508,12 +1734,14 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$retainWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     $this.retainWhere(
-      (element) => test.call(runtime, null, [element])!.$value as bool,
+      (element) => test.call(runtime, null, element, null, 1)!.$value as bool,
     );
     return null;
   }
@@ -1524,12 +1752,19 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$combine(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final other = args[0]?.$value as List;
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final other = (r as $Value?)?.$value as List;
     final $result = $this + other;
-    return $List.wrap($result);
+    return $List.wrap(
+      $result,
+      runtimeTypeId: wrapper.$getRuntimeType(runtime),
+      runtime: runtime,
+    );
   }
 
   @override
@@ -1538,13 +1773,20 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$sublist(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int?;
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int?;
     final $result = $this.sublist(start, end);
-    return $List.wrap($result);
+    return $List.wrap(
+      $result,
+      runtimeTypeId: wrapper.$getRuntimeType(runtime),
+      runtime: runtime,
+    );
   }
 
   @override
@@ -1553,13 +1795,16 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$getRange(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int;
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int;
     final $result = $this.getRange(start, end);
-    return $Iterable.wrap($result);
+    return $Iterable._elementView(runtime, wrapper, $result);
   }
 
   @override
@@ -1573,14 +1818,26 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$setRange(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int;
-    final iterable = args[2]?.$value as Iterable;
-    final skipCount = args[3]?.$value as int? ?? 0;
-    $this.setRange(start, end, iterable, skipCount);
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int;
+    final iterable = ((c as List<Object?>)[0] as $Value?)?.$value as Iterable;
+    final skipCount = (c as List).length > 1
+        ? (c[1] as $Value?)?.$value as int
+        : 0;
+    $this.setRange(
+      start,
+      end,
+      identical($this, iterable)
+          ? iterable
+          : wrapper._checkedIterable(runtime, iterable),
+      skipCount,
+    );
     return null;
   }
 
@@ -1590,11 +1847,13 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$removeRange(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int;
     $this.removeRange(start, end);
     return null;
   }
@@ -1606,12 +1865,16 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$fillRange(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int;
-    final fillValue = args[2];
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int;
+    final fillValue = c is List && c.isNotEmpty ? c[0] as $Value? : null;
+    wrapper._checkElement(runtime, fillValue);
     $this.fillRange(start, end, fillValue);
     return null;
   }
@@ -1623,142 +1886,222 @@ class $List<E> implements List<E>, $Instance {
   static $Value? _$replaceRange(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $this = target?.$value as List;
-    final start = args[0]?.$value as int;
-    final end = args[1]?.$value as int;
-    final replacements = args[2]?.$value as Iterable;
-    $this.replaceRange(start, end, replacements);
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
+    final start = (r as $Value?)?.$value as int;
+    final end = (s as $Value?)?.$value as int;
+    final replacements =
+        ((c as List<Object?>)[0] as $Value?)?.$value as Iterable;
+    $this.replaceRange(
+      start,
+      end,
+      wrapper._checkedElements(runtime, replacements),
+    );
     return null;
   }
 
   @override
   Map<int, E> asMap() => $value.asMap();
   static const __$asMap = $Function(_$asMap);
-  static $Value? _$asMap(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $this = target?.$value as List;
+  static $Value? _$asMap(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final wrapper = target as $List;
+    final $this = wrapper.$value;
     final $result = $this.asMap();
-    return $Map.wrap({
-      for (var entry in $result.entries)
-        $int(entry.key): runtime.wrap(entry.value, recursive: true),
-    });
+    final elementType = runtime.runtimeTypeArgumentAt(
+      wrapper.$getRuntimeType(runtime),
+      0,
+    );
+    return $Map.wrap(
+      {
+        for (var entry in $result.entries)
+          $int(entry.key): runtime.wrap(entry.value, recursive: true),
+      },
+      runtime: runtime,
+      runtimeTypeId: runtime.internParameterizedType(CoreTypes.map, [
+        runtime.lookupType(CoreTypes.int),
+        elementType ?? runtime.lookupType(CoreTypes.dynamic),
+      ]),
+    );
   }
 
-  static const __$static$method$castFrom = $Function(_$static$method$castFrom);
   static $Value? _$static$method$castFrom(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final source = args[0]?.$value;
+    final source = (r as $Value?)?.$value;
     final $result = List.castFrom(source);
-    return $List.wrap($result);
+    final returnTypeId = runtime.bridgeCallReturnTypeId;
+    final typeArguments = runtime.bridgeCallTypeArguments;
+    final runtimeTypeId =
+        returnTypeId ??
+        runtime.internParameterizedType(CoreTypes.list, [
+          typeArguments.length >= 2
+              ? typeArguments[1]
+              : runtime.lookupType(CoreTypes.dynamic),
+        ]);
+    return $List.wrap($result, runtime: runtime, runtimeTypeId: runtimeTypeId);
   }
 
-  static const __$static$method$copyRange = $Function(
-    _$static$method$copyRange,
-  );
   static $Value? _$static$method$copyRange(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final target = args[0]?.$value as List;
-    final at = args[1]?.$value as int;
-    final source = args[2]?.$value as List;
-    final start = args[3]?.$value as int?;
-    final end = args[4]?.$value as int?;
+    final rest = c as List<Object?>;
+    final target = (r as $Value?)?.$value as List;
+    final at = (s as $Value?)?.$value as int;
+    final source = (rest[0] as $Value?)?.$value as List;
+    final start = (rest[1] as $Value?)?.$value as int?;
+    final end = (rest[2] as $Value?)?.$value as int?;
     List.copyRange(target, at, source, start, end);
     return null;
   }
 
-  static const __$static$method$writeIterable = $Function(
-    _$static$method$writeIterable,
-  );
   static $Value? _$static$method$writeIterable(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final target = args[0]?.$value as List;
-    final at = args[1]?.$value as int;
-    final source = args[2]?.$value as Iterable;
+    final target = (r as $Value?)?.$value as List;
+    final at = (s as $Value?)?.$value as int;
+    final source = (c as $Value?)?.$value as Iterable;
     List.writeIterable(target, at, source);
     return null;
   }
 
-  static const __$List$filled = $Function(_$List$filled);
   static $Value? _$List$filled(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final length = args[0]?.$value as int;
-    final fill = args[1];
-    final growable = args[2]?.$value as bool? ?? false;
-    return $List.wrap(List.filled(length, fill, growable: growable));
-  }
-
-  static const __$List$empty = $Function(_$List$empty);
-  static $Value? _$List$empty(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final growable = args[0]?.$value as bool? ?? false;
-    return $List.wrap(List.empty(growable: growable));
-  }
-
-  static const __$List$from = $Function(_$List$from);
-  static $Value? _$List$from(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final elements = args[0]?.$value as Iterable;
-    final growable = args[1]?.$value as bool? ?? true;
-    return $List.wrap(List.from(elements, growable: growable));
-  }
-
-  static const __$List$of = $Function(_$List$of);
-  static $Value? _$List$of(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final elements = args[0]?.$value;
-    final growable = args[1]?.$value as bool? ?? true;
-    return $List.wrap(List.of(elements, growable: growable));
-  }
-
-  static const __$List$generate = $Function(_$List$generate);
-  static $Value? _$List$generate(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final length = args[0]?.$value as int;
-    final generator = args[1] as EvalCallable;
-    final growable = args[2]?.$value as bool? ?? true;
+    final length = (r as $Value?)?.$value as int;
+    final fill = s as $Value?;
+    final growable = (c as $Value?)?.$value as bool? ?? false;
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
+    if (runtimeTypeId != null) {
+      runtime.assertTypedTypeArgument(fill, runtimeTypeId, 0);
+    }
     return $List.wrap(
-      List.generate(
-        length,
-        (index) => generator.call(runtime, null, [$int(index)]),
-        growable: growable,
-      ),
+      List.filled(length, fill, growable: growable),
+      isolateGrowable: growable,
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
     );
   }
 
-  static const __$List$unmodifiable = $Function(_$List$unmodifiable);
+  static $Value? _$List$empty(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final growable = (r as $Value?)?.$value as bool? ?? false;
+    return $List.wrap(
+      List.empty(growable: growable),
+      isolateGrowable: growable,
+      runtimeTypeId: runtime.bridgeConstructorTypeId,
+      runtime: runtime,
+    );
+  }
+
+  static $Value? _$List$from(Runtime runtime, Object? r, Object? s, Object? c) {
+    final elements = (r as $Value?)?.$value as Iterable;
+    final growable = (s as $Value?)?.$value as bool? ?? true;
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
+    return $List.wrap(
+      List.from(
+        _checkedConstructorElements(runtime, elements, runtimeTypeId),
+        growable: growable,
+      ),
+      isolateGrowable: growable,
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
+    );
+  }
+
+  static $Value? _$List$of(Runtime runtime, Object? r, Object? s, Object? c) {
+    final elements = (r as $Value?)?.$value as Iterable;
+    final growable = (s as $Value?)?.$value as bool? ?? true;
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
+    return $List.wrap(
+      List.of(
+        _checkedConstructorElements(runtime, elements, runtimeTypeId),
+        growable: growable,
+      ),
+      isolateGrowable: growable,
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
+    );
+  }
+
+  static $Value? _$List$generate(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final length = (r as $Value?)?.$value as int;
+    final generator = s as EvalCallable;
+    final growable = (c as $Value?)?.$value as bool? ?? true;
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
+    return $List.wrap(
+      List.generate(length, (index) {
+        final value = generator.call(runtime, null, $int(index), null, 1);
+        if (runtimeTypeId != null) {
+          runtime.assertTypedTypeArgument(value, runtimeTypeId, 0);
+        }
+        return value;
+      }, growable: growable),
+      isolateGrowable: growable,
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
+    );
+  }
+
   static $Value? _$List$unmodifiable(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final elements = args[0]?.$value as Iterable;
-    return $List.wrap(List.unmodifiable(elements));
+    final elements = (r as $Value?)?.$value as Iterable;
+    final runtimeTypeId = runtime.bridgeConstructorTypeId;
+    return $List.wrap(
+      List.unmodifiable(
+        _checkedConstructorElements(runtime, elements, runtimeTypeId),
+      ),
+      isolateReadOnly: true,
+      runtimeTypeId: runtimeTypeId,
+      runtime: runtime,
+    );
   }
+
+  static Iterable _checkedConstructorElements(
+    Runtime runtime,
+    Iterable elements,
+    int? runtimeTypeId,
+  ) => elements.map((value) {
+    final boxed = TypedInterop.boxExternal(value, runtime: runtime);
+    if (runtimeTypeId != null) {
+      runtime.assertTypedTypeArgument(boxed, runtimeTypeId, 0);
+    }
+    return boxed;
+  });
 
   @override
   bool any(bool Function(E element) test) => $value.any(test);
@@ -1850,332 +2193,57 @@ class $List<E> implements List<E>, $Instance {
   Iterable<T> whereType<T>() => $value.whereType<T>();
 }
 
-/// Writeback-capable wrapper for [List] with type mapping function
-class _$List$view<E> extends $List<E> implements $ValueView {
-  _$List$view(super.$value, this.mapper) : super.wrap();
+/// Canonical list storage over a native host list. Conversion stays lazy and
+/// direct list bytecodes can use it without knowing which wrapper created it.
+final class $MappedListView<E> extends $List<$Value?> {
+  $MappedListView(
+    this.hostBacking,
+    $Value Function(E value) mapper, {
+    super.runtimeTypeId,
+    super.runtime,
+  }) : super.wrap(_MappedCanonicalList<E>(hostBacking, mapper));
 
-  final $Value Function(E) mapper;
-
-  /// Unboxing the raw backing list would expose unwrapped elements the
-  /// runtime cannot interpret, so unbox to a write-through view that keeps
-  /// wrapping elements on read (see [$ValueView]).
-  @override
-  late final List $unboxedView = _MappedListView<E>($value, $map);
-
-  $Value $map(E value) {
-    if (value == null) return $null();
-    return mapper(value);
-  }
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case '[]':
-        return __indexGet;
-      case '[]=':
-        return __indexSet;
-      case 'add':
-        return __add;
-      case 'addAll':
-        return __addAll;
-      case 'first':
-        return $map(_superclass.first);
-      case 'contains':
-        return __listContains;
-      case 'where':
-        return __where;
-      case 'last':
-        return $map(_superclass.last);
-      case 'reversed':
-        return $Iterable.wrap($value.reversed.map($map));
-      case 'iterator':
-        return $Iterator.wrap($value.map($map).iterator);
-      case 'insert':
-        return __insert;
-      case 'insertAll':
-        return __insertAll;
-      case 'remove':
-        return __remove;
-      case 'asMap':
-        return __asMap;
-      case 'lastIndexOf':
-        return __lastIndexOf;
-      case 'indexOf':
-        return __indexOf;
-      case 'retainWhere':
-        return __retainWhere;
-      case 'removeWhere':
-        return __removeWhere;
-      case 'replaceRange':
-        return __replaceRange;
-      case 'getRange':
-        return __getRange;
-      case 'sort':
-        return __sort;
-      case 'removeAt':
-        return __removeAt;
-      case 'sublist':
-        return __sublist;
-      case 'takeWhile':
-        return __takeWhile;
-    }
-    return super.$getProperty(runtime, identifier);
-  }
-
-  static const $Function __add = $Function(_add);
-
-  static $Value? _add(Runtime runtime, $Value? target, List<$Value?> args) {
-    final value = args[0]!;
-    (target! as _$List$view).add(value.$value);
-    return null;
-  }
-
-  static const $Function __addAll = $Function(_addAll);
-
-  static $Value? _addAll(Runtime runtime, $Value? target, List<$Value?> args) {
-    (target! as _$List$view).addAll(args[0]!.$reified);
-    return null;
-  }
-
-  static const $Function __insertAll = $Function(_insertAll);
-
-  static $Value? _insertAll(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    (target! as _$List$view).insertAll(args[0]!.$value, args[1]!.$reified);
-    return null;
-  }
-
-  static const $Function __insert = $Function(_insert);
-
-  static $Value? _insert(Runtime runtime, $Value? target, List<$Value?> args) {
-    (target! as _$List$view).insert(args[0]!.$value, args[1]!.$reified);
-    return null;
-  }
-
-  static const $Function __remove = $Function(_remove);
-
-  static $Value? _remove(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $bool((target! as _$List$view).remove(args[0]!.$reified));
-  }
-
-  static const $Function __removeAt = $Function(_removeAt);
-
-  static $Value? _removeAt(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    return (target! as _$List$view).removeAt(args[0]!.$value);
-  }
-
-  static const $Function __lastIndexOf = $Function(_lastIndexOf);
-
-  static $Value? _lastIndexOf(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    return $int((target! as _$List$view).lastIndexOf(args[0]!.$reified));
-  }
-
-  static const $Function __indexOf = $Function(_indexOf);
-
-  static $Value? _indexOf(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $int((target! as _$List$view).indexOf(args[0]!.$reified));
-  }
-
-  static const $Function __indexGet = $Function(_indexGet);
-
-  static $Value? _indexGet(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final idx = args[0]!;
-    final view = (target! as _$List$view);
-    return view.$map(view.$value[idx.$value]);
-  }
-
-  static const $Function __indexSet = $Function(_indexSet);
-
-  static $Value? _indexSet(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final idx = args[0]!;
-    final value = args[1]!;
-    (target! as _$List$view).$value[idx.$value] = value.$value;
-    return value;
-  }
-
-  static const $Function __sublist = $Function(_sublist);
-
-  static $Value? _sublist(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $List.wrap(
-      (target! as _$List$view).$value.sublist(args[0]!.$value, args[1]?.$value),
-    );
-  }
-
-  static const $Function __listContains = $Function(_listContains);
-
-  static $Value? _listContains(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    return $bool((target! as _$List$view).contains(args[0]!.$reified));
-  }
-
-  static const $Function __where = $Function(_where);
-
-  static $Value? _where(Runtime runtime, $Value? target, List<$Value?> args) {
-    final test = args[0] as EvalCallable;
-    return $Iterable.wrap(
-      (target! as _$List$view).$value
-          .where((e) => test.call(runtime, null, [e])!.$value as bool)
-          .map((e) => (target as _$List$view).$map(e)),
-    );
-  }
-
-  static const $Function __asMap = $Function(_asMap);
-
-  static $Value? _asMap(Runtime runtime, $Value? target, List<$Value?> args) {
-    final view = (target! as _$List$view);
-    return $Map.wrap(
-      view.$value.asMap().map(
-        (key, value) => MapEntry($int(key), view.$map(value)),
-      ),
-    );
-  }
-
-  static const $Function __retainWhere = $Function(_retainWhere);
-
-  static $Value? _retainWhere(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final test = args[0] as EvalCallable;
-    final view = (target! as _$List$view);
-
-    view.retainWhere(
-      (e) => test.call(runtime, null, [view.$map(e)])!.$value as bool,
-    );
-    return null;
-  }
-
-  static const $Function __removeWhere = $Function(_removeWhere);
-
-  static $Value? _removeWhere(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final test = args[0] as EvalCallable;
-    final view = (target! as _$List$view);
-
-    view.removeWhere(
-      (e) => test.call(runtime, null, [view.$map(e)])!.$value as bool,
-    );
-    return null;
-  }
-
-  static const $Function __replaceRange = $Function(_replaceRange);
-
-  static $Value? _replaceRange(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final view = (target! as _$List$view);
-    view.$value.replaceRange(
-      args[0]!.$value,
-      args[1]!.$value,
-      args[2]!.$reified,
-    );
-    return null;
-  }
-
-  static const $Function __getRange = $Function(_getRange);
-
-  static $Value? _getRange(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final view = (target! as _$List$view);
-    return $Iterable.wrap(
-      view.$value.getRange(args[0]!.$value, args[1]!.$value).map(view.$map),
-    );
-  }
-
-  static const $Function __sort = $Function(_sort);
-
-  static $Value? _sort(Runtime runtime, $Value? target, List<$Value?> args) {
-    final compare =
-        (args.isNotEmpty ? args[0] : null) as EvalCallable? ??
-        $Function(
-          (runtime, target, args) =>
-              $int(Comparable.compare(args[0]?.$value, args[1]?.$value)),
-        );
-    final view = (target! as _$List$view);
-
-    view.$value.sort(
-      (a, b) =>
-          compare.call(runtime, null, [view.$map(a), view.$map(b)])!.$value,
-    );
-    return null;
-  }
-
-  static const $Function __takeWhile = $Function(_takeWhile);
-
-  static $Value? _takeWhile(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final test = args[0] as EvalCallable;
-    final view = (target! as _$List$view);
-
-    return $Iterable.wrap(
-      view.$value.takeWhile(
-        (e) => test.call(runtime, null, [view.$map(e)])!.$value,
-      ),
-    );
-  }
+  final List<E> hostBacking;
 }
 
-/// Write-through view over a raw backing list that wraps elements as [$Value]s
-/// on read and unwraps written values back into the base list. This is the
-/// unboxed representation of a [$List.view] (see [$ValueView]): frame ops like
-/// element access read wrapped values, while mutations write back to the
-/// original list.
-class _MappedListView<E> with ListMixin<Object?> {
-  _MappedListView(this._base, this._mapper);
+final class _MappedCanonicalList<E> extends ListBase<$Value?> {
+  _MappedCanonicalList(this.backing, this.mapper);
 
-  final List<E> _base;
-  final $Value Function(E) _mapper;
+  final List<E> backing;
+  final $Value Function(E value) mapper;
 
   @override
-  int get length => _base.length;
+  int get length => backing.length;
 
   @override
-  set length(int newLength) => _base.length = newLength;
+  set length(int value) => backing.length = value;
 
   @override
-  Object? operator [](int index) => _mapper(_base[index]);
-
-  @override
-  void operator []=(int index, Object? value) {
-    _base[index] = (value is $Value ? value.$value : value) as E;
+  $Value? operator [](int index) {
+    final value = backing[index];
+    return value == null ? null : mapper(value);
   }
 
   @override
-  void add(Object? value) {
-    _base.add((value is $Value ? value.$value : value) as E);
+  void operator []=(int index, $Value? value) {
+    backing[index] = _export(value);
   }
+
+  E _export($Value? value) =>
+      (value == null || value is $null ? null : value.$reified) as E;
+
+  @override
+  void add($Value? value) => backing.add(_export(value));
+
+  @override
+  void addAll(Iterable<$Value?> iterable) =>
+      backing.addAll(iterable.map(_export));
+
+  @override
+  void insert(int index, $Value? value) =>
+      backing.insert(index, _export(value));
+
+  @override
+  void insertAll(int index, Iterable<$Value?> iterable) =>
+      backing.insertAll(index, iterable.map(_export));
 }

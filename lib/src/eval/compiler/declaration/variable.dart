@@ -1,10 +1,12 @@
+import '../helpers/global.dart';
+import '../helpers/conversion.dart';
+import '../../ir/representation.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
-import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/scope.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/ir/flow.dart';
+import '../values/abi.dart';
 
 void compileTopLevelVariableDeclaration(
   VariableDeclaration v,
@@ -13,34 +15,40 @@ void compileTopLevelVariableDeclaration(
   final parent = v.parent!.parent! as TopLevelVariableDeclaration;
   final varName = v.name.lexeme;
 
+  final storageType = resolveGlobalType(ctx, ctx.library, varName);
   final initializer = v.initializer;
   if (initializer != null) {
-    final pos = beginMethod(ctx, v, v.offset, '$varName*i');
-    var V = compileExpression(initializer, ctx);
+    final pos = ctx.beginFunction('$varName*i');
+    ctx.beginScope();
+    ctx.functionSignatures[pos] = MachineFunctionSignature(
+      [],
+      Abi.storageSlot(storageType).bank,
+    );
+    var V = compileExpression(initializer, ctx, storageType);
     TypeRef type;
     final specifiedType = parent.variables.type;
     if (specifiedType != null) {
       type = TypeRef.fromAnnotation(ctx, ctx.library, specifiedType);
-      if (!V.type.isAssignableTo(ctx, type)) {
-        throw CompileError(
-          'Variable $varName of inferred type ${V.type} does not conform to type $type',
-        );
-      }
     } else {
-      type = V.type;
+      type = ctx.typeFactory.widenedInferredType(V.type);
     }
-    if (!type.isUnboxedAcrossFunctionBoundaries) {
-      V = V.boxIfNeeded(ctx);
-      type = type.copyWith(boxed: true);
-    } else {
-      V = V.unboxIfNeeded(ctx);
-      type = type.copyWith(boxed: false);
-    }
+    V = convertForAssignment(
+      ctx,
+      V,
+      type,
+      representation: Abi.storageSlot(storageType).bank,
+      source: v,
+      description:
+          'Variable $varName of inferred type ${V.type} does not conform to '
+          'type $type',
+    );
+    type = storageType;
     final index = ctx.topLevelGlobalIndices[ctx.library]![varName]!;
-    ctx.pushOp(SetGlobal.make(index, V.scopeFrameOffset), SetGlobal.LEN);
     ctx.topLevelVariableInferredTypes[ctx.library]![varName] = type;
-    ctx.topLevelGlobalInitializers[ctx.library]![varName] = pos;
     ctx.runtimeGlobalInitializerMap[index] = pos;
-    ctx.pushOp(Return.make(V.scopeFrameOffset), Return.LEN);
+    // An initializer that never produces a value (`throw`, `Never`-typed)
+    // still needs a Return operand for the initializer function frame.
+    ctx.pushOp(Return(V.ssa));
+    ctx.endScope();
   }
 }

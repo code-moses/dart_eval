@@ -1,175 +1,269 @@
+import 'backend/representation.dart' show MachineRepresentation, outputBankOf;
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:control_flow_graph/control_flow_graph.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/src/eval/compiler/builtins.dart';
-import 'package:dart_eval/src/eval/compiler/collection/list.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
-import 'package:dart_eval/src/eval/compiler/declaration/extension.dart';
-import 'package:dart_eval/src/eval/compiler/dispatch.dart';
-import 'package:dart_eval/src/eval/compiler/reference.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
+import 'package:dart_eval/src/eval/compiler/variable/value_facts.dart';
+import 'package:dart_eval/src/eval/compiler/variable/binding.dart';
+import 'package:dart_eval/src/eval/ir/primitives.dart';
+import 'package:dart_eval/src/eval/ir/memory.dart' show LoadNull;
 
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
 import 'errors.dart';
-import 'offset_tracker.dart';
+import 'helpers/promotion.dart' show isPromotionSubtype, promotionView;
+import 'member/call_signature.dart';
+import 'values/abi.dart';
 
-/// Tracks a variable on the runtime frame.
-///
-/// Contains methods to manipulate context frame and operators,
-/// simplifying tracking variable properties in the context dictionaries
-/// and generating opcodes to use this variable.
-///
-/// Usually instantiated with [Variable.alloc] to automate [ScopeContext] updates.
-/// Expression parser in [compileExpression] returns an instance of this class.
+/// A compiler value with an SSA identity, a language [type], a
+/// representation ([rep] → [boxed]/[representation]), and flow [facts].
+/// [binding] links it to the [LocalBinding]
+/// holding it, when bound.
 class Variable {
-  /// [boxed] states the runtime representation the caller expects this
-  /// variable's slot to hold (`$Value` wrapper vs raw value). It is stamped
-  /// onto [type], so `type.boxed` always reflects the caller's stated intent
-  /// and cannot silently diverge from an incidentally-flagged type.
-  ///
-  /// [callingConvention] is derived here as the single source of truth — call
-  /// sites switch on it alone rather than re-deriving it. A `Function`- or
-  /// `dynamic`-typed value with no known method offset can only be invoked
-  /// through [CallingConvention.dynamic]; there is nothing to statically
-  /// dispatch to, so that combination is forced dynamic even if a stale
-  /// convention is carried in (e.g. via [copyWith] retyping a variable).
-  /// Otherwise the stated convention is respected, defaulting to static.
-  Variable(
-    this.scopeFrameOffset,
-    TypeRef type, {
-    required bool boxed,
-    this.methodOffset,
-    this.methodReturnType,
-    this.isFinal = false,
-    this.concreteTypes = const [],
-    CallingConvention? callingConvention,
-    this.frameRef,
-  }) : type = type.boxed == boxed ? type : type.copyWith(boxed: boxed),
-       callingConvention =
-           ((type == TypeRef(dartCoreFile, 'Function') ||
-                   type == TypeRef(dartCoreFile, 'dynamic')) &&
-               methodOffset == null)
-           ? CallingConvention.dynamic
-           : (callingConvention ?? CallingConvention.static) /*,
-        todo: assert(!type.nullable || type.boxed)*/;
+  Variable(this.ssa, this.type, {required this.rep, ValueFacts? facts})
+    : facts = facts ?? ValueFacts.none;
 
-  /// Allocates a variable of the given [type] on the scope frame.
-  /// Automatically increases the frame offset and [ScopeContext.allocNest].
-  ///
-  /// [boxed] is the caller's explicit statement of the slot's runtime
-  /// representation; it is stamped onto [type] (see [Variable.new]).
-  factory Variable.alloc(
-    ScopeContext ctx,
+  factory Variable.ssa(
+    CompilerContext ctx,
+    Operation op,
     TypeRef type, {
-    required bool boxed,
-    DeferredOrOffset? methodOffset,
-    ReturnType? methodReturnType,
-    bool isFinal = false,
-    List<TypeRef> concreteTypes = const [],
-    CallingConvention? callingConvention,
+    ValueRep? rep,
+    ValueFacts? facts,
   }) {
-    ctx.allocNest.last++;
+    ctx.pushOp(op);
+    // The rep defaults to the bank the op actually writes — a scalar-typed
+    // value in an object slot is boxed, never silently mislabelled unboxed.
+    // Context-decided ops (calls, parameters, globals, assigns) have no
+    // fixed bank: pass `rep:` explicitly.
+    final bank = outputBankOf(op);
+    assert(
+      rep != null || bank != null,
+      'cannot infer rep for $op — pass rep: explicitly',
+    );
     return Variable(
-      ctx.scopeFrameOffset++,
+      op.writesTo!,
       type,
-      boxed: boxed,
-      methodOffset: methodOffset,
-      methodReturnType: methodReturnType,
-      isFinal: isFinal,
-      concreteTypes: concreteTypes,
-      callingConvention: callingConvention,
+      rep: rep ?? repForType(type, bank ?? MachineRepresentation.object),
+      facts: facts,
     );
   }
 
-  final int scopeFrameOffset;
+  factory Variable.of(
+    CompilerContext ctx,
+    SSA ssa,
+    TypeRef type, {
+    required ValueRep rep,
+    ValueFacts? facts,
+  }) {
+    return Variable(ssa, type, rep: rep, facts: facts);
+  }
+
+  /// A defined but unreachable result slot for a terminating expression.
+  factory Variable.never(CompilerContext ctx) => Variable.ssa(
+    ctx,
+    LoadNull(ctx.svar('never')),
+    CoreTypes.never.ref(ctx),
+    rep: ValueRep.nativeNull,
+  );
+
   final TypeRef type;
-  final List<TypeRef> concreteTypes;
-  final DeferredOrOffset? methodOffset;
-  final ReturnType? methodReturnType;
-  final bool isFinal;
-  final CallingConvention callingConvention;
 
-  // If this variable is a reference to a variable in a previous stack frame,
-  // this holds the reference to the list and the index of the variable in that list.
-  final IndexedReference? frameRef;
+  /// Physical representation of this SSA value — always [rep]'s bank, so
+  /// the two cannot disagree.
+  MachineRepresentation get representation => rep.bank;
 
-  bool get boxed => type.boxed;
+  /// Which value representation the SSA slot holds. Owns the boxing
+  /// decision that used to live on `TypeRef.boxed`.
+  final ValueRep rep;
 
-  String? name;
-  int? frameIndex;
+  /// Compile-time facts known about this value: provable runtime types
+  /// ([ValueFacts.exact], [ValueFacts.possibleClasses]) and constness.
+  /// Mutable: reassignment replaces (not merges) the allocation proofs.
+  ValueFacts facts;
 
-  /// When [CompilerContext.verifyBoxing] is on, emits a runtime assertion that
-  /// this variable's slot actually holds the given [boxed] representation.
-  /// A no-op for the -1 sentinel offset (unmaterialized values) and when the
-  /// flag is off.
-  void _assertBoxState(ScopeContext ctx, bool boxed) {
-    if (ctx is! CompilerContext || !ctx.verifyBoxing || scopeFrameOffset < 0) {
-      return;
+  /// The possible runtime classes of the value; empty means unknown.
+  List<TypeRef> get concreteTypes => facts.possibleClasses;
+
+  /// The exact runtime type of the value, when provable — an exact type
+  /// can never be a subclass instance, so it justifies devirtualization
+  /// even for classes that are subclassed.
+  TypeRef? get exactType => facts.exact;
+
+  /// For a `Type`-typed value, the type it denotes.
+  TypeRef? get denotedType => facts.denotedType;
+
+  /// Whether this value is a compile-time-constant int expression —
+  /// enables the `int → double` literal coercion. Dropped as soon as the
+  /// value is bound or transformed.
+  bool get isConstInt => facts.isConstInt;
+
+  /// Whether this value is a compile-time-constant expression.
+  bool get isConst => facts.isConst;
+
+  /// Signature information for a runtime callable, when known.
+  CallSignature? get methodSignature => facts.callableSignature;
+
+  bool get boxed => rep.isBoxed;
+
+  final SSA ssa;
+
+  String get name => ssa.name;
+
+  /// The [LocalBinding] this value is the current value of, if any —
+  /// in-place boxing/unboxing of a bound local must rebind through it
+  /// rather than writing back through `ctx.locals`.
+  LocalBinding? binding;
+
+  /// Assignment generation of the local value this represents — bumped by
+  /// [LocalBinding.write] and [LocalBinding.clearValueFacts]. A fact
+  /// recorded against a local (`bool b = x != null` records `x != null`)
+  /// stores the epoch it saw so a later reassignment of `x` invalidates
+  /// it. It lives on the snapshotted value rather than the binding so
+  /// branch save/restore rewinds it — a write on a discarded edge must
+  /// not poison records on the surviving one.
+  int writeEpoch = 0;
+
+  /// Converts this value to [target] rep.
+  ///
+  /// Emits the needed op into [into] (a fresh SSA leaving this slot
+  /// intact) or into this SSA in place when [into] is null. A same-rep
+  /// conversion is a no-op unless [into] is given, which emits an [Assign].
+  Variable toRep(
+    CompilerContext ctx,
+    ValueRep target, {
+    SSA? into,
+    AstNode? source,
+  }) {
+    if (rep == target) {
+      if (into == null) return this;
+      return Variable.ssa(
+        ctx,
+        Assign(into, ssa),
+        type,
+        rep: target,
+        facts: facts,
+      );
     }
-    // `dynamic` and `Object` are representation-polymorphic: the compiler
-    // treats them as logically boxed but never materializes a box op, so a slot
-    // of that static type may legitimately hold a raw value. Only concrete
-    // types have a deterministic representation tied to the boxed flag, so
-    // restrict verification to them (which is where box/unbox drift actually
-    // causes crashes).
-    if (type == CoreTypes.dynamic.ref(ctx) ||
-        type == CoreTypes.object.ref(ctx)) {
-      return;
+    // A bound local converts in place: the binding's SSA name is its
+    // stable identity across edges — moving it to a conversion's temp
+    // name would leave the old name with a single def and no phi. An
+    // unbound temp gets a fresh slot: in-place redefinition of a temp
+    // name constrains one SSA version to two representations.
+    final dest =
+        into ??
+        (binding != null
+            ? ssa
+            : ctx.svar(target == ValueRep.boxed ? 'boxed' : 'unboxed'));
+    if (target == ValueRep.boxed) {
+      _emitBox(ctx, dest, source);
+    } else if (rep == ValueRep.boxed) {
+      ctx.pushOp(Unbox(dest, ssa, target.bank));
+    } else {
+      throw CompileError('Cannot convert $rep to $target', source);
     }
-    ctx.pushOp(
-      AssertBoxState.make(scopeFrameOffset, boxed),
-      AssertBoxState.LEN,
-    );
+    return Variable.of(ctx, dest, type, rep: target, facts: facts);
+  }
+
+  /// Emits the op that wraps this non-boxed value into its `$Value` at
+  /// [dest]. `Object`/`dynamic` in the object bank are relabels — the
+  /// object bank is the uniform representation and the raw reference is
+  /// already a valid boxed value; other unboxable types emit their op;
+  /// the rest have no boxing path and throw (same as the old
+  /// `Cannot box` CompileError).
+  void _emitBox(CompilerContext ctx, SSA dest, AstNode? source) {
+    switch (rep) {
+      case ValueRep.int:
+        ctx.pushOp(BoxInt(dest, ssa));
+      case ValueRep.double:
+        ctx.pushOp(BoxDouble(dest, ssa));
+      case ValueRep.bool:
+        ctx.pushOp(BoxBool(dest, ssa));
+      case ValueRep.string:
+        ctx.pushOp(BoxString(dest, ssa));
+      case ValueRep.nativeNull:
+        ctx.pushOp(BoxNull(dest));
+      case ValueRep.nativeList:
+        // Collection elements are always boxed (Abi.collectionElement), so a
+        // native list's contents never need re-boxing on the way out.
+        ctx.pushOp(
+          BoxList(dest, ssa, runtimeTypeId: ctx.runtimeTypes.idOf(type)),
+        );
+      case ValueRep.nativeMap:
+        ctx.pushOp(
+          BoxMap(dest, ssa, runtimeTypeId: ctx.runtimeTypes.idOf(type)),
+        );
+      case ValueRep.nativeSet:
+        ctx.pushOp(
+          BoxSet(
+            dest,
+            ssa,
+            runtimeTypeId: ctx.runtimeTypes.idOf(exactType ?? type),
+          ),
+        );
+      case ValueRep.nativeObject:
+        // The object bank is already the uniform representation, so boxing
+        // is a relabel. A distinct [dest] slot still needs a definition.
+        if (dest != ssa) ctx.pushOp(Assign(dest, ssa));
+      case ValueRep.boxed:
+        break;
+    }
   }
 
   /// Boxes the variable, if it isn't yet. Does nothing with a dynamic
   /// type. Pushes a proper operator to box this value on the frame, and
   /// returns this instance with the type marked as boxed.
   Variable boxIfNeeded(ScopeContext ctx, [AstNode? source]) {
+    // A bound local may have been boxed since this snapshot was taken (a
+    // sibling operand boxed it in place); boxing through the binding's
+    // current value instead of the stale slot keeps it single-boxed.
+    final bound = binding;
+    if (bound != null && !identical(bound.current, this)) {
+      return bound.current.boxIfNeeded(ctx, source);
+    }
+    if (boxed) return this;
+    final converted = toRep(
+      ctx as CompilerContext,
+      ValueRep.boxed,
+      source: source,
+    );
+    // The conversion already recomputed the value-level facts (a boxed
+    // literal int is still a constant int) — keep them rather than
+    // re-deriving through copyWith.
+    if (binding == null) {
+      return copyWith(
+        name: converted.name,
+        type: converted.type,
+        rep: converted.rep,
+        facts: converted.facts,
+      );
+    }
+    final result = copyWith(
+      type: converted.type,
+      rep: converted.rep,
+      facts: converted.facts,
+    );
+    binding!.rebind(result);
+    return result;
+  }
+
+  /// Boxes this value into a fresh SSA slot instead of boxing the current
+  /// slot in place, leaving this variable's SSA representation intact. Used
+  /// when the current slot must keep its unboxed representation (e.g. a local
+  /// that is read again later).
+  Variable boxIntoFreshSlot(CompilerContext ctx, [AstNode? source]) {
     if (boxed) {
-      _assertBoxState(ctx, true);
-      return this;
+      return Variable.ssa(
+        ctx,
+        Assign(ctx.svar('box_copy'), ssa),
+        type,
+        rep: ValueRep.boxed,
+        facts: facts.copyWith(isConst: false),
+      );
     }
-
-    ctx as CompilerContext;
-
-    if (type == CoreTypes.dynamic.ref(ctx) ||
-        type == CoreTypes.object.ref(ctx)) {
-      _assertBoxState(ctx, true);
-      return copyWith(type: type.copyWith(boxed: true));
+    if (rep == ValueRep.nativeObject &&
+        (type.isSpec(CoreTypes.dynamic) || type.isSpec(CoreTypes.object))) {
+      return copyWith(rep: ValueRep.boxed);
     }
-
-    Variable v2 = this;
-
-    if (type == CoreTypes.int.ref(ctx)) {
-      ctx.pushOp(BoxInt.make(scopeFrameOffset), BoxInt.LEN);
-    } else if (type == CoreTypes.num.ref(ctx)) {
-      ctx.pushOp(BoxNum.make(scopeFrameOffset), BoxNum.LEN);
-    } else if (type == CoreTypes.double.ref(ctx)) {
-      ctx.pushOp(BoxDouble.make(scopeFrameOffset), BoxDouble.LEN);
-    } else if (type == CoreTypes.bool.ref(ctx)) {
-      ctx.pushOp(BoxBool.make(scopeFrameOffset), BoxBool.LEN);
-    } else if (type == CoreTypes.list.ref(ctx)) {
-      // A List type without specified type args (e.g. from a bare `as List`
-      // cast) is treated as List<dynamic>, whose contents are already boxed.
-      if (type.specifiedTypeArgs.isNotEmpty &&
-          !type.specifiedTypeArgs[0].boxed) {
-        v2 = boxListContents(ctx, this);
-      }
-      ctx.pushOp(BoxList.make(v2.scopeFrameOffset), BoxList.LEN);
-    } else if (type == CoreTypes.map.ref(ctx)) {
-      ctx.pushOp(BoxMap.make(scopeFrameOffset), BoxMap.LEN);
-    } else if (type == CoreTypes.set.ref(ctx)) {
-      ctx.pushOp(BoxSet.make(scopeFrameOffset), BoxSet.LEN);
-    } else if (type == CoreTypes.string.ref(ctx)) {
-      ctx.pushOp(BoxString.make(scopeFrameOffset), BoxString.LEN);
-    } else if (type == CoreTypes.nullType.ref(ctx)) {
-      ctx.pushOp(BoxNull.make(scopeFrameOffset), BoxNull.LEN);
-    } else {
-      throw CompileError('Cannot box $type', source);
-    }
-
-    _assertBoxState(ctx, true);
-    return copyWithUpdate(ctx, type: type.copyWith(boxed: true));
+    return toRep(ctx, ValueRep.boxed, into: ctx.svar('boxed'), source: source);
   }
 
   /// Unboxes this variable, if it isn't yet. Unlike [boxIfNeeded],
@@ -177,167 +271,117 @@ class Variable {
   ///
   /// By default updates the variable in the context locals.
   /// Set [update] to false if that's not desired.
-  Variable unboxIfNeeded(ScopeContext ctx, [bool update = true]) {
-    if (!boxed) {
-      _assertBoxState(ctx, false);
+  Variable unboxIfNeeded(CompilerContext ctx, [bool update = true]) {
+    // As in boxIfNeeded, a bound local's representation may have changed
+    // since this snapshot was taken — go through the binding's current.
+    final bound = binding;
+    if (bound != null && !identical(bound.current, this)) {
+      return bound.current.unboxIfNeeded(ctx, update);
+    }
+    // Collection instructions accept the canonical wrapper's interfaces. Keeping
+    // that wrapper avoids treating a representation-preserving move as unboxing
+    // and then wrapping it a second time when the value leaves this function.
+    if (!boxed ||
+        type.isSpec(CoreTypes.list) ||
+        type.isSpec(CoreTypes.map) ||
+        type.isSpec(CoreTypes.set)) {
       return this;
     }
-    ctx.pushOp(Unbox.make(scopeFrameOffset), Unbox.LEN);
-    _assertBoxState(ctx, false);
-    if (!update) {
-      return copyWith(type: type.copyWith(boxed: false));
+    final converted = toRep(
+      ctx,
+      unboxedRepOf(type),
+      into: update && binding != null ? null : ctx.svar('unboxed'),
+    );
+    if (!update || binding == null) {
+      return copyWith(
+        name: converted.name,
+        type: converted.type,
+        rep: converted.rep,
+        facts: converted.facts,
+      );
     }
-    return copyWithUpdate(ctx, type: type.copyWith(boxed: false));
+    final result = copyWith(
+      type: converted.type,
+      rep: converted.rep,
+      facts: converted.facts,
+    );
+    binding!.rebind(result);
+    return result;
   }
 
-  /// Returns a variable with the same name from the context locals.
-  /// Iterates over all frames and returns the first found one.
-  /// If not found, returns this instance.
-  Variable updated(ScopeContext ctx) {
-    if (name == null) {
-      return this;
-    }
-    return ctx.lookupLocal(name!) ?? this;
+  /// Emits [Assign] copying this value into a fresh SSA slot, preserving its
+  /// type, representation and facts. Used when evaluating a following
+  /// operand may change a local's slot or representation. The copy is
+  /// detached from this variable's binding — boxing/unboxing it must not
+  /// rewrite the binding it was copied from.
+  Variable copyIntoFreshSlot(CompilerContext ctx, String svar) {
+    return Variable.ssa(
+      ctx,
+      Assign(ctx.svar(svar), ssa),
+      type,
+      rep: rep,
+      facts: facts.copyWith(isConstInt: false),
+    );
   }
 
-  void pushArg(CompilerContext ctx) =>
-      ctx.pushOp(PushArg.make(scopeFrameOffset), PushArg.LEN);
+  /// Returns a copy of this variable whose static type is [type], keeping
+  /// the same physical representation. Used by promotion and `as` casts —
+  /// the representation never changes when only the type view narrows.
+  Variable withType(TypeRef type, {ValueRep? rep}) {
+    return copyWith(type: type, rep: rep ?? this.rep);
+  }
+
+  /// Returns a copy of this variable carrying [facts] instead of its own.
+  Variable withFacts(ValueFacts facts) => copyWith(facts: facts);
 
   /// Makes a copy of the variable with some fields updated.
   Variable copyWith({
-    int? scopeFrameOffset,
     TypeRef? type,
-    DeferredOrOffset? methodOffset,
-    ReturnType? methodReturnType,
-    bool? isFinal,
+    ValueRep? rep,
+    bool? isConst,
     String? name,
-    int? frameIndex,
-    List<TypeRef>? concreteTypes,
-    IndexedReference? frameRef,
-    CallingConvention? callingConvention,
+    List<TypeRef>? possibleClasses,
+    ValueFacts? facts,
   }) {
+    final newFacts =
+        facts ??
+        this.facts.copyWith(
+          possibleClasses: possibleClasses,
+          isConst: isConst,
+          // The literal-int marker only applies to the literal expression
+          // itself; any copy drops it.
+          isConstInt: false,
+        );
     return Variable(
-        scopeFrameOffset ?? this.scopeFrameOffset,
+        name == null ? ssa : SSA(name),
         type ?? this.type,
-        // copyWith legitimately carries box-state forward on the type itself.
-        boxed: (type ?? this.type).boxed,
-        methodOffset: methodOffset ?? this.methodOffset,
-        isFinal: isFinal ?? this.isFinal,
-        methodReturnType: methodReturnType ?? this.methodReturnType,
-        concreteTypes: concreteTypes ?? this.concreteTypes,
-        frameRef: frameRef ?? this.frameRef,
-        callingConvention: callingConvention ?? this.callingConvention,
+        rep: rep ?? this.rep,
+        facts: newFacts,
       )
-      ..name = name ?? this.name
-      ..frameIndex = frameIndex ?? this.frameIndex;
+      ..binding = binding
+      ..writeEpoch = writeEpoch;
   }
 
-  /// Makes a copy of the variable with some fields updated, and also
-  /// updates the reference on the context frame.
-  Variable copyWithUpdate(
-    ScopeContext? ctx, {
-    int? scopeFrameOffset,
-    TypeRef? type,
-    DeferredOrOffset? methodOffset,
-    ReturnType? methodReturnType,
-    String? name,
-    int? frameIndex,
-    List<TypeRef>? concreteTypes,
-    IndexedReference? frameRef,
-  }) {
-    var uV = copyWith(
-      scopeFrameOffset: scopeFrameOffset,
-      type: type,
-      methodOffset: methodOffset,
-      methodReturnType: methodReturnType,
-      name: name,
-      frameIndex: frameIndex,
-      concreteTypes: concreteTypes,
-      frameRef: frameRef,
-    );
-
-    if (uV.name != null && ctx != null) {
-      ctx.locals[uV.frameIndex!][uV.name!] = uV;
-    }
-
-    return uV;
-  }
-
-  void inferType(CompilerContext ctx, TypeRef type) {
-    if (name != null && ctx.typeInferenceSaveStates.isNotEmpty) {
+  /// Records a promotion into the current type-inference save state —
+  /// [member] names a promotable slot on this value (`c._f`) rather than
+  /// this variable's own type. Applied when [inferTypes] restores it.
+  void inferType(CompilerContext ctx, TypeRef type, [String? member]) {
+    final b = binding;
+    if (b != null && ctx.typeInferenceSaveStates.isNotEmpty) {
       final locals = ctx.typeInferenceSaveStates.last.locals;
-      locals[frameIndex!][name!] = locals[frameIndex!][name!]!.copyWith(
-        type: type,
-      );
-    }
-  }
-
-  Variable getProperty(CompilerContext ctx, String name, {AstNode? source}) {
-    if (name == 'runtimeType') {
-      if (concreteTypes.isNotEmpty) {
-        final concrete = concreteTypes[0];
-        ctx.pushOp(
-          PushConstantType.make(concrete.toRuntimeType(ctx).type),
-          PushConstantType.LEN,
-        );
-        return Variable.alloc(ctx, CoreTypes.type.ref(ctx), boxed: true);
-      }
-      ctx.pushOp(PushRuntimeType.make(scopeFrameOffset), PushRuntimeType.LEN);
-      return Variable.alloc(ctx, CoreTypes.type.ref(ctx), boxed: true);
-    }
-    final rawFieldType = TypeRef.lookupFieldType(
-      ctx,
-      type,
-      name,
-      source: source,
-    );
-    if (rawFieldType == null &&
-        type != CoreTypes.dynamic.ref(ctx) &&
-        ctx.extensions.isNotEmpty) {
-      // The property isn't declared on the receiver's type; if an extension
-      // provides a getter for it, dispatch to that instead of emitting a
-      // dynamic property access that would fail at runtime.
-      final ext = resolveExtensionMember(ctx, type, name, 0);
-      if (ext != null) {
-        return invokeExtensionGetter(ctx, this, ext);
+      final saved = locals[b.frameIndex][b.name];
+      if (member == null) {
+        // A conjunction can record several tests before applying any of
+        // them. Narrow the saved view rather than replacing an earlier,
+        // more specific promotion with a superclass or unrelated type.
+        if (saved != null &&
+            isPromotionSubtype(ctx, type, saved.current.type)) {
+          saved.promote(promotionView(saved.current.type, type));
+        }
+      } else {
+        saved?.promoteMember(member, type);
       }
     }
-    final fieldType =
-        rawFieldType?.resolveTypeChain(ctx) ?? CoreTypes.dynamic.ref(ctx);
-    if (concreteTypes.length == 1) {
-      // If the concrete type is known we can access the field directly by
-      // its index
-      final actualType = concreteTypes[0];
-      final declaration =
-          ctx.topLevelDeclarationsMap[actualType.file]?[actualType.name];
-      final fieldDeclaration =
-          ctx.instanceDeclarationsMap[actualType.file]?[actualType.name]?[name];
-      final isBridge = declaration?.isBridge ?? true;
-      if (!isBridge && fieldDeclaration != null) {
-        final offset = DeferredOrOffset(
-          file: actualType.file,
-          className: actualType.name,
-          name: name,
-        );
-        final op = PushObjectPropertyImpl.make(
-          scopeFrameOffset,
-          offset.offset ?? -1,
-        );
-        final loc = ctx.pushOp(op, PushObjectPropertyImpl.length);
-        ctx.offsetTracker.setOffset(loc, offset);
-        // Representation follows the resolved field type (resolveTypeChain
-        // stamps box-state per function-boundary rules).
-        return Variable.alloc(ctx, fieldType, boxed: fieldType.boxed);
-      }
-    }
-    final op = PushObjectProperty.make(
-      scopeFrameOffset,
-      ctx.constantPool.addOrGet(name),
-    );
-    ctx.pushOp(op, PushObjectProperty.len(op));
-
-    ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
-    return Variable.alloc(ctx, fieldType, boxed: fieldType.boxed);
   }
 
   static List<Variable> boxUnboxMultiple(
@@ -355,7 +399,7 @@ class Variable {
       for (var j = i + 1; j < vlist.length; j++) {
         final v2 = vlist[j];
         // not great for large variable lists, but since most variable lists are small...
-        if (v2.scopeFrameOffset == v.scopeFrameOffset) {
+        if (v2.name == v.name) {
           vlist[j] = set;
         }
       }
@@ -366,30 +410,18 @@ class Variable {
 
   @override
   String toString() {
-    final varName = name == null ? 'unnamed' : '"$name"';
-    return 'Variable{$varName at L$scopeFrameOffset, $type, '
-        '${methodOffset == null ? '' : 'method: $methodReturnType $methodOffset, '}'
-        '${boxed ? 'boxed' : 'unboxed'}, F[$frameIndex]}';
+    final varName = '"$name"';
+    return 'Variable{$varName, $type, '
+        '${methodSignature == null ? '' : 'signature: ${methodSignature!.returnType}, '}'
+        '${boxed ? 'boxed' : 'unboxed'}, F[${binding?.frameIndex}]}';
   }
 }
 
-class InvokeResult {
-  const InvokeResult(
-    this.target,
-    this.result,
-    this.args, {
-    this.namedArgs = const {},
-  });
-
-  final Variable? target;
-  final Variable result;
-  final List<Variable> args;
-  final Map<String, Variable> namedArgs;
-}
-
-class PossiblyValuedParameter {
-  PossiblyValuedParameter(this.parameter, this.V);
-
-  FormalParameter parameter;
-  Variable? V;
-}
+/// The operator call's reified results: [result], the post-coercion
+/// receiver [target] for writeback, and the prepared operand [args].
+typedef OperatorResult = ({
+  Variable? target,
+  Variable result,
+  List<Variable> args,
+  Map<String, Variable> namedArgs,
+});

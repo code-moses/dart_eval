@@ -4,289 +4,56 @@ import 'dart:async';
 
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/stdlib/core.dart';
+import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_closure.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_host_collections.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_interop.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_instance.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_call_site.dart';
 
-/// dart_eval wrapper for [StreamSubscription]
-class $StreamSubscription implements $Instance {
-  $StreamSubscription.wrap(this.$value);
-
-  static const _$spec = BridgeTypeSpec('dart:async', 'StreamSubscription');
-
-  /// Compile-time bridged type reference for [$StreamSubscription]
-  static const $type = BridgeTypeRef(_$spec);
-
-  /// Compile-time bridged class declaration for [$StreamSubscription]
-  static const $declaration = BridgeClassDef(
-    BridgeClassType(
-      $type,
-      isAbstract: true,
-      generics: {'T': BridgeGenericParam()},
-    ),
-    constructors: {
-      '': BridgeConstructorDef(
-        BridgeFunctionDef(returns: BridgeTypeAnnotation($type)),
-      ),
-    },
-    methods: {
-      'cancel': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.future, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
-            ]),
-          ),
-        ),
-      ),
-      'asFuture': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.future, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
-            ]),
-          ),
-          params: [
-            BridgeParameter(
-              'futureValue',
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T'), nullable: true),
-              true,
-            ),
-          ],
-        ),
-      ),
-      'pause': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
-          params: [
-            BridgeParameter(
-              'resumeSignal',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.future)),
-              true,
-            ),
-          ],
-        ),
-      ),
-      'resume': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
-        ),
-      ),
-      'onDone': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
-          params: [
-            BridgeParameter(
-              'handleDone',
-              BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.function),
-                nullable: true,
-              ),
-              false,
-            ),
-          ],
-        ),
-      ),
-      'onError': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
-          params: [
-            BridgeParameter(
-              'handleError',
-              BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.function),
-                nullable: true,
-              ),
-              false,
-            ),
-          ],
-        ),
-      ),
-    },
-    getters: {
-      'isPaused': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
-        ),
-      ),
-    },
-    setters: {},
-    fields: {},
-    wrap: true,
-  );
-
-  @override
-  final StreamSubscription $value;
-
-  late final $Instance _superclass = $Object($value);
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case 'cancel':
-        return __cancel;
-      case 'asFuture':
-        return __asFuture;
-      case 'pause':
-        return __pause;
-      case 'resume':
-        return __resume;
-      case 'onDone':
-        return __onDone;
-      case 'onError':
-        return __onError;
-      case 'isPaused':
-        return $bool($value.isPaused);
-    }
-    return _superclass.$getProperty(runtime, identifier);
-  }
-
-  static const $Function __cancel = $Function(_cancel);
-  static $Value? _cancel(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamSubscription;
-    return $Future.wrap(self.$value.cancel());
-  }
-
-  static const $Function __asFuture = $Function(_asFuture);
-  static $Value? _asFuture(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final self = target as $StreamSubscription;
-    return $Future.wrap(self.$value.asFuture(args[0]));
-  }
-
-  static const $Function __pause = $Function(_pause);
-  static $Value? _pause(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamSubscription;
-    self.$value.pause(args.isNotEmpty ? args[0]!.$value as Future? : null);
-    return null;
-  }
-
-  static const $Function __resume = $Function(_resume);
-  static $Value? _resume(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamSubscription;
-    self.$value.resume();
-    return null;
-  }
-
-  static const $Function __onDone = $Function(_onDone);
-  static $Value? _onDone(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamSubscription;
-    final listener = args[0] != null ? args[0] as EvalCallable : null;
-    self.$value.onDone(
-      listener != null ? () => listener.call(runtime, null, []) : null,
-    );
-    return null;
-  }
-
-  static const $Function __onError = $Function(_onError);
-  static $Value? _onError(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamSubscription;
-    final listener = args[0] != null ? args[0] as EvalCallable : null;
-    self.$value.onError(
-      listener != null ? (e) => listener.call(runtime, null, [e]) : null,
-    );
-    return null;
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    _superclass.$setProperty(runtime, identifier, value);
-  }
-
-  @override
-  get $reified => $value;
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-}
-
-/// dart_eval wrapper for [StreamTransformer]
-class $StreamTransformer implements $Instance {
-  /// Wrap a [StreamTransformer] in a [$StreamTransformer]
-  $StreamTransformer.wrap(this.$value);
-
-  /// Compile-time bridged type reference for [$Stream]
-  static const $type = BridgeTypeRef(AsyncTypes.streamTransformer);
-
-  static const $declaration = BridgeClassDef(
-    BridgeClassType(
-      $type,
-      isAbstract: true,
-      generics: {'S': BridgeGenericParam(), 'T': BridgeGenericParam()},
-    ),
-    constructors: {
-      '': BridgeConstructorDef(
-        BridgeFunctionDef(returns: BridgeTypeAnnotation($type)),
-      ),
-    },
-    methods: {
-      'bind': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
-            ]),
-          ),
-          params: [
-            BridgeParameter(
-              'stream',
-              BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.stream, [
-                  BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
-                ]),
-              ),
-              false,
-            ),
-          ],
-        ),
-      ),
-    },
-    getters: {},
-    setters: {},
-    fields: {},
-    wrap: true,
-  );
-
-  @override
-  final StreamTransformer $value;
-
-  @override
-  StreamTransformer get $reified => $value;
-
-  late final $Instance _superclass = $Object($value);
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case 'bind':
-        return __bind;
-    }
-    return _superclass.$getProperty(runtime, identifier);
-  }
-
-  static const $Function __bind = $Function(_bind);
-
-  static $Value? _bind(Runtime runtime, $Value? target, List<$Value?> args) {
-    final self = target as $StreamTransformer;
-    return $Stream.wrap(self.$value.bind(args[0]!.$value as Stream));
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    _superclass.$setProperty(runtime, identifier, value);
-  }
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-}
+import 'stream_subscription.dart';
 
 /// dart_eval wrapper for [Stream]
 class $Stream implements $Instance {
-  /// Wrap a [Stream] in a [$Stream]
-  $Stream.wrap(this.$value);
+  /// Wrap a [Stream] in a [$Stream]. [runtimeTypeId] (in [runtime]'s table)
+  /// stamps the wrapper's instantiated type — `Stream<int>` from a
+  /// `StreamController<int>.stream` getter, for example.
+  $Stream.wrap(this.$value, {this.runtimeTypeId, this.runtime});
 
   /// Compile-time bridged type reference for [$Stream]
   static const $type = BridgeTypeRef(CoreTypes.stream);
+
+  /// `bool Function(T)` — the predicate annotation shared by `where`,
+  /// `every`, `skipWhile`, `takeWhile`, and the `*Where` members.
+  static const _predicate = BridgeTypeAnnotation(
+    BridgeTypeRef.genericFunction(
+      BridgeFunctionDef(
+        returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        params: [
+          BridgeParameter(
+            'element',
+            BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+            false,
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// `FutureOr<T> Function()` — the `orElse` annotation shared by the
+  /// `*Where` members.
+  static const _orElse = BridgeTypeAnnotation(
+    BridgeTypeRef.genericFunction(
+      BridgeFunctionDef(
+        returns: BridgeTypeAnnotation(
+          BridgeTypeRef(AsyncTypes.futureOr, [
+            BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+          ]),
+        ),
+        params: [],
+      ),
+    ),
+  );
 
   /// Compile-time bridged class declaration for [$Stream]
   static const $declaration = BridgeClassDef(
@@ -336,6 +103,14 @@ class $Stream implements $Instance {
               'error',
               BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.object)),
               false,
+            ),
+            BridgeParameter(
+              'stackTrace',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.stackTrace),
+                nullable: true,
+              ),
+              true,
             ),
           ],
         ),
@@ -423,6 +198,16 @@ class $Stream implements $Instance {
       ),
     },
     methods: {
+      'any': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.future, [
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+            ]),
+          ),
+          params: [BridgeParameter('test', _predicate, false)],
+        ),
+      ),
       'asBroadcastStream': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
@@ -448,32 +233,80 @@ class $Stream implements $Instance {
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'convert',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.stream, [
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                      ]),
+                      nullable: true,
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'event',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               false,
             ),
           ],
+          generics: {'S': BridgeGenericParam()},
         ),
       ),
       'asyncMap': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'convert',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(AsyncTypes.futureOr, [
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                      ]),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'event',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               false,
             ),
           ],
+          generics: {'S': BridgeGenericParam()},
+        ),
+      ),
+      'cast': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.stream, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('R')),
+            ]),
+          ),
+          params: [],
+          generics: {'R': BridgeGenericParam()},
         ),
       ),
       'contains': BridgeMethodDef(
@@ -503,12 +336,47 @@ class $Stream implements $Instance {
             BridgeParameter(
               'equals',
               BridgeTypeAnnotation(
-                BridgeTypeRef(CoreTypes.function),
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.bool),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'a',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                      BridgeParameter(
+                        'b',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
                 nullable: true,
               ),
               true,
             ),
           ],
+        ),
+      ),
+      'drain': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.future, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+            ]),
+          ),
+          params: [
+            BridgeParameter(
+              'futureValue',
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S'), nullable: true),
+              true,
+            ),
+          ],
+          generics: {'S': BridgeGenericParam()},
         ),
       ),
       'elementAt': BridgeMethodDef(
@@ -534,29 +402,41 @@ class $Stream implements $Instance {
               BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
             ]),
           ),
-          params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-          ],
+          params: [BridgeParameter('test', _predicate, false)],
         ),
       ),
       'expand': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'convert',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.iterable, [
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                      ]),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'element',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               false,
             ),
           ],
+          generics: {'S': BridgeGenericParam()},
         ),
       ),
       'first': BridgeMethodDef(
@@ -583,16 +463,8 @@ class $Stream implements $Instance {
             ]),
           ),
           params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-            BridgeParameter(
-              'orElse',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              true,
-            ),
+            BridgeParameter('test', _predicate, false),
+            BridgeParameter('orElse', _orElse, true),
           ],
         ),
       ),
@@ -600,21 +472,40 @@ class $Stream implements $Instance {
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.future, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'initialValue',
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
               false,
             ),
             BridgeParameter(
               'combine',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                    params: [
+                      BridgeParameter(
+                        'previous',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                        false,
+                      ),
+                      BridgeParameter(
+                        'element',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               false,
             ),
           ],
+          generics: {'S': BridgeGenericParam()},
         ),
       ),
       'forEach': BridgeMethodDef(
@@ -678,47 +569,51 @@ class $Stream implements $Instance {
             ]),
           ),
           params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-            BridgeParameter(
-              'orElse',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              true,
-            ),
+            BridgeParameter('test', _predicate, false),
+            BridgeParameter('orElse', _orElse, true),
           ],
         ),
       ),
       'listen': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
-            BridgeTypeRef(CoreTypes.future, [
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.voidType)),
+            BridgeTypeRef(AsyncTypes.streamSubscription, [
+              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
             ]),
           ),
           params: [
             BridgeParameter(
               'onData',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.function),
+                nullable: true,
+              ),
               false,
             ),
           ],
           namedParams: [
             BridgeParameter(
               'onError',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.function),
+                nullable: true,
+              ),
               true,
             ),
             BridgeParameter(
               'onDone',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.function),
+                nullable: true,
+              ),
               true,
             ),
             BridgeParameter(
               'cancelOnError',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.bool),
+                nullable: true,
+              ),
               true,
             ),
           ],
@@ -728,16 +623,30 @@ class $Stream implements $Instance {
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'convert',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                    params: [
+                      BridgeParameter(
+                        'event',
+                        BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               false,
             ),
           ],
+          generics: {'S': BridgeGenericParam()},
         ),
       ),
       'pipe': BridgeMethodDef(
@@ -780,16 +689,8 @@ class $Stream implements $Instance {
             ]),
           ),
           params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-            BridgeParameter(
-              'orElse',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              true,
-            ),
+            BridgeParameter('test', _predicate, false),
+            BridgeParameter('orElse', _orElse, true),
           ],
         ),
       ),
@@ -816,13 +717,7 @@ class $Stream implements $Instance {
               BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
             ]),
           ),
-          params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-          ],
+          params: [BridgeParameter('test', _predicate, false)],
         ),
       ),
       'take': BridgeMethodDef(
@@ -848,13 +743,7 @@ class $Stream implements $Instance {
               BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
             ]),
           ),
-          params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-          ],
+          params: [BridgeParameter('test', _predicate, false)],
         ),
       ),
       'timeout': BridgeMethodDef(
@@ -898,17 +787,37 @@ class $Stream implements $Instance {
           ],
         ),
       ),
-      'transform': BridgeMethodDef(
+      'toSet': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.future, [
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.set, [
+                  BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                ]),
+              ),
+            ]),
+          ),
+          params: [],
+        ),
+      ),
+      'transform': BridgeMethodDef(
+        BridgeFunctionDef(
+          generics: {'S': BridgeGenericParam()},
+          returns: BridgeTypeAnnotation(
             BridgeTypeRef(CoreTypes.stream, [
-              BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+              BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
             ]),
           ),
           params: [
             BridgeParameter(
               'streamTransformer',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.object)),
+              BridgeTypeAnnotation(
+                BridgeTypeRef(AsyncTypes.streamTransformer, [
+                  BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
+                  BridgeTypeAnnotation(BridgeTypeRef.ref('S')),
+                ]),
+              ),
               false,
             ),
           ],
@@ -921,13 +830,7 @@ class $Stream implements $Instance {
               BridgeTypeAnnotation(BridgeTypeRef.ref('T')),
             ]),
           ),
-          params: [
-            BridgeParameter(
-              'test',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.function)),
-              false,
-            ),
-          ],
+          params: [BridgeParameter('test', _predicate, false)],
         ),
       ),
     },
@@ -981,7 +884,7 @@ class $Stream implements $Instance {
     },
     setters: {},
     fields: {},
-    wrap: true,
+    bridge: true,
   );
 
   @override
@@ -990,103 +893,185 @@ class $Stream implements $Instance {
   late final $Instance _superclass = $Object($value);
 
   /// Creates a new empty [$Stream]
-  static $Value? $empty(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? $empty(Runtime runtime, Object? r, Object? s, Object? c) {
     return $Stream.wrap(Stream.empty());
   }
+
+  static $Value? $error(Runtime runtime, Object? r, Object? s, Object? c) {
+    final stackTrace = s is $StackTrace
+        ? s.$value
+        : s is TypedInstance
+        ? _GuestStreamStackTrace(s, runtime)
+        : s is StackTrace
+        ? s
+        : null;
+    return $Stream.wrap(Stream<Object?>.error(r!, stackTrace));
+  }
+
+  static $Value? $fromFuture(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) => $Stream.wrap(Stream.fromFuture((r as $Value).$value as Future));
 
   /// Creates a new [$Stream] from an [Iterable]
   static $Value? $fromIterable(
     Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    return $Stream.wrap(Stream.fromIterable(args[0]!.$value as Iterable));
+    final values = r is TypedInstance
+        ? TypedInterop.exportIterable<Object?>(r, runtime)
+        : (r as $Value).$value as Iterable;
+    return $Stream.wrap(Stream.fromIterable(values));
   }
 
   /// Creates a new [$Stream] that runs periodically
-  static $Value? $periodic(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) {
-    final computation = args[1]?.$value as EvalCallable?;
+  static $Value? $periodic(Runtime runtime, Object? r, Object? s, Object? c) {
+    final computation = (s as $Value?)?.$value as EvalCallable?;
     return $Stream.wrap(
       Stream.periodic(
-        args[0]!.$value as Duration,
+        (r as $Value).$value as Duration,
         computation == null
             ? null
-            : (i) => runtime.wrap(computation.call(runtime, null, [$int(i)])),
+            : (i) => runtime.wrap(
+                computation.call(runtime, null, $int(i), null, 1),
+              ),
       ),
     );
   }
 
   /// Creates a new [$Stream] that emits a single value
-  static $Value? $_value(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $Stream.wrap(Stream.value(args[0]!.$value));
+  static $Value? $_value(Runtime runtime, Object? r, Object? s, Object? c) {
+    return $Stream.wrap(Stream.value((r as $Value).$value));
   }
 
   @override
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case 'first':
-        return $value.first as $Value;
+        return $Future.wrap(
+          $value.first,
+          runtime: runtime,
+          runtimeTypeId: _typedFutureId(runtime),
+        );
       case 'last':
-        return $value.last as $Value;
+        return $Future.wrap(
+          $value.last,
+          runtime: runtime,
+          runtimeTypeId: _typedFutureId(runtime),
+        );
       case 'length':
-        return $Future.wrap((() async => $int(await $value.length))());
+        return $Future.wrap(
+          (() async => $int(await $value.length))(),
+          runtime: runtime,
+          runtimeTypeId: _fixedFutureId(runtime, CoreTypes.int),
+        );
       case 'single':
-        return $value.single as $Value;
+        return $Future.wrap(
+          $value.single,
+          runtime: runtime,
+          runtimeTypeId: _typedFutureId(runtime),
+        );
       case 'isBroadcast':
         return $bool($value.isBroadcast);
+      case 'any':
+        return $Closure(__any.func, this);
       case 'asBroadcastStream':
-        return __asBroadcastStream;
+        return $Closure(__asBroadcastStream.func, this);
       case 'asyncExpand':
-        return __asyncExpand;
+        return $Closure(__asyncExpand.func, this);
       case 'asyncMap':
-        return __asyncMap;
+        return $Closure(__asyncMap.func, this);
       case 'cast':
-        return __cast;
+        return $Closure(__cast.func, this);
       case 'contains':
-        return __contains;
+        return $Closure(__contains.func, this);
       case 'distinct':
-        return __distinct;
+        return $Closure(__distinct.func, this);
       case 'drain':
-        return __drain;
+        return $Closure(__drain.func, this);
       case 'elementAt':
-        return __elementAt;
+        return $Closure(__elementAt.func, this);
       case 'every':
-        return __every;
+        return $Closure(__every.func, this);
       case 'expand':
-        return __expand;
+        return $Closure(__expand.func, this);
       case 'firstWhere':
-        return __firstWhere;
+        return $Closure(__firstWhere.func, this);
       case 'fold':
-        return __fold;
+        return $Closure(__fold.func, this);
       case 'forEach':
-        return __forEach;
+        return $Closure(__forEach.func, this);
       case 'handleError':
-        return __handleError;
+        return $Closure(__handleError.func, this);
       case 'join':
-        return __join;
+        return $Closure(__join.func, this);
       case 'lastWhere':
-        return __lastWhere;
+        return $Closure(__lastWhere.func, this);
       case 'listen':
-        return __listen;
+        return $Closure.withNamed(
+          __listen.func,
+          this,
+          positionalParameterCount: 1,
+          namedParameters: const ['onError', 'onDone', 'cancelOnError'],
+        );
       case 'map':
-        return __map;
+        return $Closure(__map.func, this);
+      case 'toList':
+        return $Closure(__toList.func, this);
+      case 'toSet':
+        return $Closure(__toSet.func, this);
+      case 'take':
+        return $Closure(__take.func, this);
       /*case 'pipe':
-        return __pipe;*/
+        return $Closure(__pipe.func, this);*/
       case 'reduce':
-        return __reduce;
+        return $Closure(__reduce.func, this);
       case 'singleWhere':
-        return __singleWhere;
+        return $Closure(__singleWhere.func, this);
       case 'skip':
-        return __skip;
+        return $Closure(__skip.func, this);
+      case 'skipWhile':
+        return $Closure(__skipWhile.func, this);
+      case 'takeWhile':
+        return $Closure(__takeWhile.func, this);
+      case 'timeout':
+        return $Closure(__timeout.func, this);
       case 'transform':
-        return __transform;
+        return $Closure(__transform.func, this);
+      case 'where':
+        return $Closure(__where.func, this);
+
       default:
         return _superclass.$getProperty(runtime, identifier);
     }
+  }
+
+  static const $Function __any = $Function(_any);
+
+  static $Value _any(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $Stream $target = target as $Stream;
+    final test = (r as $Value?) as EvalCallable;
+    return $Future.wrap(
+      (() async => $bool(
+        await $target.$value.any(
+          (event) =>
+              test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                  as bool,
+        ),
+      ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._fixedFutureId(runtime, CoreTypes.bool),
+    );
   }
 
   static const $Function __asBroadcastStream = $Function(_asBroadcastStream);
@@ -1094,24 +1079,36 @@ class $Stream implements $Instance {
   static $Value _asBroadcastStream(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final onListen = args[0] != null ? args[0] as EvalCallable : null;
-    final onCancel = args[1] != null ? args[1] as EvalCallable : null;
+    final onListen = r != null ? r as EvalCallable : null;
+    final onCancel = s != null ? s as EvalCallable : null;
     return $Stream.wrap(
       $target.$value.asBroadcastStream(
         onListen: onListen != null
-            ? (subscription) => onListen.call(runtime, null, [
+            ? (subscription) => onListen.call(
+                runtime,
+                null,
                 $StreamSubscription.wrap(subscription),
-              ])
+                null,
+                1,
+              )
             : null,
         onCancel: onCancel != null
-            ? (subscription) => onCancel.call(runtime, null, [
+            ? (subscription) => onCancel.call(
+                runtime,
+                null,
                 $StreamSubscription.wrap(subscription),
-              ])
+                null,
+                1,
+              )
             : null,
       ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
     );
   }
 
@@ -1120,54 +1117,113 @@ class $Stream implements $Instance {
   static $Value _asyncExpand(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final convert = args[0] as EvalCallable;
+    final convert = (r as $Value?) as EvalCallable;
     return $Stream.wrap(
-      $target.$value.asyncExpand(
-        (event) => convert.call(runtime, null, [event]) as Stream,
+      $target.$value.asyncExpand((event) {
+        final stream = convert.call(
+          runtime,
+          null,
+          runtime.wrapAlways(event, recursive: true),
+          null,
+          1,
+        );
+        return stream == null || stream is $null
+            ? null
+            : TypedInterop.stream(stream, runtime);
+      }),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(
+        runtime,
+        runtime.typedCallbackReturnType(convert, unwrap: CoreTypes.stream),
       ),
     );
   }
 
   static const $Function __asyncMap = $Function(_asyncMap);
 
-  static $Value _asyncMap(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _asyncMap(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final convert = args[0] as EvalCallable;
+    final convert = (r as $Value?) as EvalCallable;
     return $Stream.wrap(
-      $target.$value.asyncMap((event) => convert.call(runtime, null, [event])),
+      $target.$value.asyncMap(
+        (event) => convert.call(runtime, null, runtime.wrap(event), null, 1),
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(
+        runtime,
+        runtime.typedCallbackReturnType(convert, unwrap: CoreTypes.future),
+      ),
     );
   }
 
   static const $Function __cast = $Function(_cast);
 
-  static $Value _cast(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _cast(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    return $Stream.wrap($target.$value.cast());
+    return $Stream.wrap($target.$value.cast(), runtime: runtime);
   }
 
   static const $Function __contains = $Function(_contains);
 
-  static $Value _contains(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _contains(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final needle = args[0];
+    final needle = (r as $Value?);
     return $Future.wrap(
       (() async => $bool(await $target.$value.contains(needle)))(),
+      runtime: runtime,
+      runtimeTypeId: $target._fixedFutureId(runtime, CoreTypes.bool),
     );
   }
 
   static const $Function __distinct = $Function(_distinct);
 
-  static $Value _distinct(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _distinct(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    return $Stream.wrap($target.$value.distinct());
+    return $Stream.wrap(
+      $target.$value.distinct(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
   }
 
   static const $Function __drain = $Function(_drain);
 
-  static $Value _drain(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _drain(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
     return $Future.wrap((() async => runtime.wrap($target.$value.drain()))());
   }
@@ -1177,39 +1233,65 @@ class $Stream implements $Instance {
   static $Value _elementAt(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final index = args[0] as $int;
+    final index = (r as $Value?) as $int;
     return $Future.wrap(
       (() async =>
           runtime.wrap(await $target.$value.elementAt(index.$value)))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
   static const $Function __every = $Function(_every);
 
-  static $Value _every(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _every(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $bool(
         await $target.$value.every(
-          (event) => test.call(runtime, null, [runtime.wrap(event)]) as bool,
+          (event) =>
+              test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                  as bool,
         ),
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._fixedFutureId(runtime, CoreTypes.bool),
     );
   }
 
   static const $Function __expand = $Function(_expand);
 
-  static $Value _expand(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _expand(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final convert = args[0] as EvalCallable;
+    final convert = (r as $Value?) as EvalCallable;
     return $Stream.wrap(
       $target.$value.expand(
         (event) =>
-            convert.call(runtime, null, [runtime.wrap(event)]) as Iterable,
+            convert.call(runtime, null, runtime.wrap(event), null, 1)
+                as Iterable,
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(
+        runtime,
+        runtime.typedCallbackReturnType(convert, unwrap: CoreTypes.iterable),
       ),
     );
   }
@@ -1219,40 +1301,65 @@ class $Stream implements $Instance {
   static $Value _firstWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.firstWhere(
-        (event) => test.call(runtime, null, [event]) as bool,
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
   static const $Function __fold = $Function(_fold);
 
-  static $Value _fold(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _fold(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final initialValue = args[0];
-    final combine = args[1] as EvalCallable;
+    final initialValue = (r as $Value?);
+    final combine = (s as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.fold(
         initialValue,
-        (previous, element) =>
-            combine.call(runtime, null, [previous as dynamic, element]),
+        (previous, element) => combine.call(
+          runtime,
+          null,
+          runtime.wrap(previous),
+          runtime.wrap(element),
+          2,
+        ),
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
   static const $Function __forEach = $Function(_forEach);
 
-  static $Value _forEach(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _forEach(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final action = args[0] as EvalCallable;
+    final action = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.forEach(
-        (event) => action.call(runtime, null, [runtime.wrap(event)]),
+        (event) => action.call(runtime, null, runtime.wrap(event), null, 1),
       ))(),
     );
   }
@@ -1262,23 +1369,37 @@ class $Stream implements $Instance {
   static $Value _handleError(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final onError = args[0] as EvalCallable;
+    final onError = (r as $Value?) as EvalCallable;
     return $Stream.wrap(
-      $target.$value.handleError((error /*, stackTrace*/) {
-        onError.call(runtime, null, [error /*, stackTrace*/]);
+      $target.$value.handleError((Object error, StackTrace trace) {
+        $callError(runtime, onError, error, trace);
       }),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
     );
   }
 
   static const $Function __join = $Function(_join);
 
-  static $Value _join(Runtime runtime, $Value? target, List<$Value?> args) {
-    final $target = target!.$value as Stream;
-    final separator = args[0]?.$value ?? "";
-    return $Future.wrap((() async => $String(await $target.join(separator)))());
+  static $Value _join(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target! as $Stream;
+    final separator = (r as $Value?)?.$value ?? "";
+    return $Future.wrap(
+      (() async => $String(await $target.$value.join(separator)))(),
+      runtime: runtime,
+      runtimeTypeId: $target._fixedFutureId(runtime, CoreTypes.string),
+    );
   }
 
   static const $Function __lastWhere = $Function(_lastWhere);
@@ -1286,70 +1407,219 @@ class $Stream implements $Instance {
   static $Value _lastWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.lastWhere(
-        (event) => test.call(runtime, null, [event]) as bool,
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
   static const $Function __listen = $Function(_listen);
 
-  static $Value _listen(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _listen(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final onData = args[0] as EvalCallable;
-    final onDone = args[1] as EvalCallable?;
-    final onError = args[2] as EvalCallable?;
-    final cancelOnError = args[3] as $bool?;
+    final onData = r == null || r is $null ? null : r as EvalCallable;
+    final onError = s == null || s is $null ? null : s as EvalCallable;
+    final done = c is List && c.isNotEmpty ? c[0] : null;
+    final onDone = done == null || done is $null ? null : done as EvalCallable;
+    final cancel = c is List && c.length > 1 ? c[1] : null;
+    final cancelOnError = cancel == null || cancel is $null
+        ? null
+        : cancel as $bool;
     return $StreamSubscription.wrap(
       $target.$value.listen(
-        (event) {
-          onData.call(runtime, null, [runtime.wrap(event)]);
-        },
+        onData == null
+            ? null
+            : (event) {
+                // The native stream enforces E. Preserve that declaration when
+                // boxing collections instead of erasing their type arguments.
+                onData.call(
+                  runtime,
+                  null,
+                  TypedInterop.boxExternal(
+                    event,
+                    runtime: runtime,
+                    runtimeTypeId: $target._elementType(runtime),
+                  ),
+                  null,
+                  1,
+                );
+              },
         onDone: () {
-          onDone?.call(runtime, null, []);
+          onDone?.call(runtime, null, null, null, 0);
         },
-        onError: (error /*, stackTrace*/) {
-          onError?.call(runtime, null, [error /*, stackTrace*/]);
-        },
+        onError: onError == null
+            ? null
+            : (Object error, StackTrace trace) {
+                $callError(runtime, onError, error, trace);
+              },
         cancelOnError: cancelOnError?.$value,
       ),
     );
   }
 
+  /// Invokes a guest error handler with its supported arity.
+  static void $callError(
+    Runtime runtime,
+    EvalCallable handler,
+    Object error,
+    StackTrace trace,
+  ) {
+    final callable = handler is TypedCheckedFunction
+        ? handler.function
+        : handler;
+    final twoArgs =
+        callable is TypedClosure && callable.descriptor.accepts(2, const []) ||
+        callable is $Closure && callable.positionalParameterCount == 2;
+    handler.call(
+      runtime,
+      null,
+      runtime.wrapAlways(error),
+      twoArgs ? $StackTrace.wrap(trace) : null,
+      twoArgs ? 2 : 1,
+    );
+  }
+
   static const $Function __map = $Function(_map);
 
-  static $Value _map(Runtime runtime, $Value? target, List<$Value?> args) {
+  static const $Function __toList = $Function(_toList);
+
+  static $Value _toList(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final elementT = $target._elementType(runtime);
+    final listId = elementT == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.list, [elementT]);
+    return $Future.wrap(
+      $target.$value.toList().then(
+        // The host list is List<Object?> — stamp it `List<T>` so a typed
+        // `Future<List<T>>` receiver sees the declared element type.
+        (values) => listId == null
+            ? runtime.wrap(values, recursive: true)
+            : TypedHostCollections.box(values, runtime, runtimeTypeId: listId),
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime, [CoreTypes.list]),
+    );
+  }
+
+  static const $Function __toSet = $Function(_toSet);
+
+  static $Value _toSet(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final elementT = $target._elementType(runtime);
+    final setId = elementT == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.set, [elementT]);
+    return $Future.wrap(
+      $target.$value.toSet().then(
+        (values) => setId == null
+            ? runtime.wrap(values, recursive: true)
+            : TypedHostCollections.box(values, runtime, runtimeTypeId: setId),
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime, [CoreTypes.set]),
+    );
+  }
+
+  static const $Function __take = $Function(_take);
+
+  static $Value _take(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    return $Stream.wrap(
+      $target.$value.take((r as $int).$value),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
+  }
+
+  static $Value _map(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final convert = args[0] as EvalCallable;
+    final convert = (r as $Value?) as EvalCallable;
     return $Stream.wrap(
       $target.$value.map(
-        (event) => convert.call(runtime, null, [runtime.wrap(event)]) as $Value,
+        (event) =>
+            convert.call(runtime, null, runtime.wrap(event), null, 1) as $Value,
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(
+        runtime,
+        runtime.typedCallbackReturnType(convert),
       ),
     );
   }
 
   /*static const $Function __pipe = $Function(_pipe);
 
-  static $Value _pipe(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _pipe(Runtime runtime, $Value? target, Object? r, Object? s, Object? c) {
     final $Stream $target = target as $Stream;
-    final $StreamConsumer $consumer = args[0] as $StreamConsumer;
+    final $StreamConsumer $consumer = (r as $Value?) as $StreamConsumer;
     return $Future.wrap((() async => $target.$value.pipe($consumer.$value))(), (value) => value as $Value);
   }*/
 
   static const $Function __reduce = $Function(_reduce);
 
-  static $Value _reduce(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _reduce(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final combine = args[0] as EvalCallable;
+    final combine = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.reduce(
-        (previous, element) => combine.call(runtime, null, [previous, element]),
+        (previous, element) => combine.call(
+          runtime,
+          null,
+          runtime.wrap(previous),
+          runtime.wrap(element),
+          2,
+        ),
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
@@ -1358,23 +1628,123 @@ class $Stream implements $Instance {
   static $Value _singleWhere(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
     final $Stream $target = target as $Stream;
-    final test = args[0] as EvalCallable;
+    final test = (r as $Value?) as EvalCallable;
     return $Future.wrap(
       (() async => $target.$value.singleWhere(
-        (event) => test.call(runtime, null, [event]) as bool,
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
       ))(),
+      runtime: runtime,
+      runtimeTypeId: $target._typedFutureId(runtime),
     );
   }
 
   static const $Function __skip = $Function(_skip);
 
-  static $Value _skip(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value _skip(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     final $Stream $target = target as $Stream;
-    final count = args[0] as $int;
-    return $Stream.wrap($target.$value.skip(count.$value));
+    final count = (r as $Value?) as $int;
+    return $Stream.wrap(
+      $target.$value.skip(count.$value),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
+  }
+
+  static const $Function __skipWhile = $Function(_skipWhile);
+
+  static $Value _skipWhile(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final test = (r as $Value?) as EvalCallable;
+    return $Stream.wrap(
+      $target.$value.skipWhile(
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
+  }
+
+  static const $Function __takeWhile = $Function(_takeWhile);
+
+  static $Value _takeWhile(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final test = (r as $Value?) as EvalCallable;
+    return $Stream.wrap(
+      $target.$value.takeWhile(
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
+  }
+
+  static const $Function __timeout = $Function(_timeout);
+
+  static $Value _timeout(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final timeLimit = (r as $Value).$value as Duration;
+    return $Stream.wrap(
+      $target.$value.timeout(timeLimit),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
+  }
+
+  static const $Function __where = $Function(_where);
+
+  static $Value _where(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final $target = target as $Stream;
+    final test = (r as $Value?) as EvalCallable;
+    return $Stream.wrap(
+      $target.$value.where(
+        (event) =>
+            test.call(runtime, null, runtime.wrap(event), null, 1)!.$value
+                as bool,
+      ),
+      runtime: runtime,
+      runtimeTypeId: $target._typedStreamId(runtime),
+    );
   }
 
   static const $Function __transform = $Function(_transform);
@@ -1382,155 +1752,153 @@ class $Stream implements $Instance {
   static $Value _transform(
     Runtime runtime,
     $Value? target,
-    List<$Value?> args,
+    Object? r,
+    Object? s,
+    Object? c,
   ) {
-    final $target = target!.$value as Stream;
-    final $transformer = args[0]!.$value as StreamTransformer;
-    return $Stream.wrap($target.transform($transformer));
+    final transformer = r as $Value;
+    final nativeTransformer = transformer.$value as StreamTransformer;
+    final subclass = Runtime.bridgeData[nativeTransformer]?.subclass;
+    if (subclass is TypedInstance &&
+        subclass.resolve(TypedMemberKind.method, 'bind') != null) {
+      // Keep the source's existing witness when both ends are guest values.
+      // A native bind round trip maps the source into a raw Stream<dynamic>.
+      return subclass.invokeBridge('bind', [target], runtime: runtime)!;
+    }
+    final source = TypedInterop.stream(target, runtime);
+    final outputType = runtime.runtimeTypeArgumentAt(
+      transformer.$getRuntimeType(runtime),
+      1,
+    );
+    return $Stream.wrap(
+      source.transform(nativeTransformer),
+      runtime: runtime,
+      runtimeTypeId: outputType == null
+          ? null
+          : runtime.internParameterizedType(CoreTypes.stream, [outputType]),
+    );
   }
+
+  /// The instantiated type id (in [runtime]'s descriptor table), when the
+  /// producing site knew the stream's element type.
+  final int? runtimeTypeId;
+  final Runtime? runtime;
 
   @override
   get $reified => $value;
 
   @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
+  int $getRuntimeType(Runtime runtime) {
+    final data = Runtime.bridgeData[this];
+    if (data != null) {
+      return runtime.importRuntimeType(data.runtime, data.$runtimeType);
+    }
+    return runtimeTypeId == null
+        ? runtime.lookupType($type.spec!)
+        : runtime.importRuntimeType(this.runtime ?? runtime, runtimeTypeId!);
+  }
+
+  /// This stream's `T` viewed through [runtime]'s descriptor table, or null
+  /// when the instantiation is unknown.
+  int? _elementType(Runtime runtime) =>
+      runtime.runtimeTypeArgumentAt($getRuntimeType(runtime), 0);
+
+  /// The `Future<...>` descriptor for member results built from `T`: an
+  /// empty [wrap] gives `Future<T>`; `[CoreTypes.list]` gives
+  /// `Future<List<T>>`. Null when `T` is unknown — the wrapper then reports
+  /// the erased `Future<dynamic>` type as before.
+  int? _typedFutureId(Runtime runtime, [List<BridgeTypeSpec> wrap = const []]) {
+    var inner = _elementType(runtime);
+    if (inner == null) return null;
+    var resolved = inner;
+    for (final spec in wrap) {
+      resolved = runtime.internParameterizedType(spec, [resolved]);
+    }
+    return runtime.internParameterizedType(CoreTypes.future, [resolved]);
+  }
+
+  /// The `Future<[arg]>` descriptor for fixed-type member results.
+  int _fixedFutureId(Runtime runtime, BridgeTypeSpec arg) => runtime
+      .internParameterizedType(CoreTypes.future, [runtime.lookupType(arg)]);
+
+  /// The `Stream<...>` descriptor for member results: preserves this
+  /// stream's `T`, or uses [elementTypeId] for transforming members.
+  int? _typedStreamId(Runtime runtime, [int? elementTypeId]) {
+    final t = elementTypeId ?? _elementType(runtime);
+    return t == null
+        ? null
+        : runtime.internParameterizedType(CoreTypes.stream, [t]);
+  }
 
   @override
   void $setProperty(Runtime runtime, String identifier, $Value value) {}
 }
 
-/// dart_eval wrapper for [StreamSink]
-class $StreamSink implements $Instance {
-  /// Wrap a [StreamSink] in a [$StreamSink]
-  $StreamSink.wrap(this.$value);
+final class _GuestStreamStackTrace implements StackTrace {
+  const _GuestStreamStackTrace(this.guest, this.runtime);
 
-  /// Compile-time bridged type reference for [$StreamSink]
-  static const $type = BridgeTypeRef(
-    BridgeTypeSpec('dart:async', 'StreamSink'),
-  );
-
-  /// Compile-time bridged class declaration for [$StreamSink]
-  static const $declaration = BridgeClassDef(
-    BridgeClassType(
-      $type,
-      isAbstract: true,
-      generics: {'S': BridgeGenericParam()},
-    ),
-    constructors: {
-      '': BridgeConstructorDef(
-        BridgeFunctionDef(returns: BridgeTypeAnnotation($type)),
-      ),
-    },
-    methods: {
-      'close': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.future)),
-        ),
-      ),
-    },
-    getters: {
-      'done': BridgeMethodDef(
-        BridgeFunctionDef(
-          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.future)),
-        ),
-      ),
-    },
-    setters: {},
-    fields: {},
-    wrap: true,
-  );
-
-  late final $Instance _superclass = $Object($value);
+  final TypedInstance guest;
+  final Runtime runtime;
 
   @override
-  final StreamSink $value;
-
-  @override
-  get $reified => $value;
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case 'close':
-        return __close;
-      case 'done':
-        return $Future.wrap($value.done);
-    }
-    return _superclass.$getProperty(runtime, identifier);
-  }
-
-  static const $Function __close = $Function(_close);
-
-  static $Value? _close(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $Future.wrap(target!.$value.close());
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    return _superclass.$setProperty(runtime, identifier, value);
-  }
+  String toString() => runtime.valueToString(guest);
 }
 
-/// dart_eval wrapper for [StreamView]
-class $StreamView implements $Instance {
-  /// Wrap a [StreamView] in a [$StreamView]
-  $StreamView.wrap(this.$value);
+/// Native superclass for guest Stream implementations. SDK operators use the
+/// guest's listen implementation through the existing guest stream adapter.
+class $Stream$bridge extends Stream<Object?> with $Bridge<Stream<Object?>> {
+  static $Value $new(Runtime runtime, Object? r, Object? s, Object? c) =>
+      $Stream$bridge();
 
-  static const $type = BridgeTypeRef(AsyncTypes.streamView);
-
-  /// Compile-time bridged class declaration for [$StreamSink]
-  static const $declaration = BridgeClassDef(
-    BridgeClassType(
-      $type,
-      $extends: BridgeTypeRef(CoreTypes.stream),
-      isAbstract: true,
-      generics: {'S': BridgeGenericParam()},
-    ),
-    constructors: {
-      '': BridgeConstructorDef(
-        BridgeFunctionDef(
-          params: [
-            BridgeParameter(
-              'stream',
-              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.stream)),
-              false,
-            ),
-          ],
-          returns: BridgeTypeAnnotation($type),
-        ),
-      ),
-    },
-    methods: {},
-    getters: {},
-    wrap: true,
+  late final $Stream _wrapper = $Stream.wrap(
+    this,
+    runtime: $runtime,
+    runtimeTypeId: Runtime.bridgeData[this]!.$runtimeType,
   );
 
-  late final $Instance _superclass = $Stream.wrap($value);
+  @override
+  bool get isBroadcast => $_get('isBroadcast') as bool;
 
-  /// Creates a new [$StreamView] wrapping [StreamView.new]
-  static $StreamView $new(Runtime runtime, $Value? target, List<$Value?> args) {
-    return $StreamView.wrap(StreamView(args[0]!.$value));
+  @override
+  StreamSubscription<Object?> listen(
+    void Function(Object?)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    final subclass = Runtime.bridgeData[this]!.subclass;
+    if (subclass is! TypedInstance) {
+      throw UnsupportedError('Stream subclasses must implement listen');
+    }
+    return TypedInterop.stream(subclass, $runtime).listen(
+      onData == null
+          ? null
+          : (event) =>
+                onData(TypedInterop.exportExternal(event, runtime: $runtime)),
+      onError: onError == null
+          ? null
+          : (Object error, StackTrace trace) {
+              final exported = TypedInterop.exportExternal(
+                error,
+                runtime: $runtime,
+              );
+              if (onError is void Function(Object, StackTrace)) {
+                onError(exported!, trace);
+              } else {
+                Function.apply(onError, [exported]);
+              }
+            },
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
 
   @override
-  final StreamView $value;
+  $Value? $bridgeGet(String identifier) => identifier == 'isBroadcast'
+      ? $bool(false)
+      : _wrapper.$getProperty($runtime, identifier);
 
   @override
-  StreamView get $reified => $value;
-
-  @override
-  int $getRuntimeType(Runtime runtime) => runtime.lookupType($type.spec!);
-
-  @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    return _superclass.$getProperty(runtime, identifier);
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    return _superclass.$setProperty(runtime, identifier, value);
-  }
+  void $bridgeSet(String identifier, $Value value) =>
+      _wrapper.$setProperty($runtime, identifier, value);
 }

@@ -1,9 +1,13 @@
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/runtime/exception.dart';
+import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_instance.dart';
+import 'package:dart_eval/src/eval/runtime/typed/typed_interop.dart';
 import 'package:dart_eval/src/eval/shared/stdlib/core/collection.dart';
 import 'package:dart_eval/src/eval/shared/stdlib/core/object.dart';
 import 'package:dart_eval/src/eval/shared/stdlib/core/pattern.dart';
-import 'package:dart_eval/src/eval/utils/wrap_helper.dart';
+import 'package:dart_eval/src/eval/shared/stdlib/core/runes.dart';
+import '../../library_environment.dart';
 import 'num.dart';
 
 const $dynamicCls = BridgeClassDef(
@@ -38,11 +42,15 @@ const $neverCls = BridgeClassDef(
 );
 
 /// dart_eval [$Value] representation of [null]
-class $null implements $Instance {
+class $null implements $Value {
   const $null();
 
   static const $declaration = BridgeClassDef(
-    BridgeClassType(BridgeTypeRef(CoreTypes.nullType), isAbstract: true),
+    BridgeClassType(
+      BridgeTypeRef(CoreTypes.nullType),
+      $extends: BridgeTypeRef(CoreTypes.object),
+      isAbstract: true,
+    ),
     constructors: {},
     wrap: true,
   );
@@ -58,47 +66,6 @@ class $null implements $Instance {
       runtime.lookupType(CoreTypes.nullType);
 
   @override
-  $Value? $getProperty(Runtime runtime, String identifier) {
-    switch (identifier) {
-      case 'toString':
-        return __toString;
-      case 'hashCode':
-        return $int(null.hashCode);
-      case '==':
-        return __equals;
-      case '!=':
-        return __notEquals;
-    }
-    throw EvalUnknownPropertyException(identifier);
-  }
-
-  @override
-  void $setProperty(Runtime runtime, String identifier, $Value value) {
-    throw EvalUnknownPropertyException(identifier);
-  }
-
-  static const $Function __toString = $Function(_toString);
-
-  static $Value? _toString(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) => $String('null');
-
-  static const $Function __equals = $Function(_equals);
-
-  static $Value? _equals(Runtime runtime, $Value? target, List<$Value?> args) =>
-      $bool(args[0] == null || args[0] is $null);
-
-  static const $Function __notEquals = $Function(_notEquals);
-
-  static $Value? _notEquals(
-    Runtime runtime,
-    $Value? target,
-    List<$Value?> args,
-  ) => $bool(!(args[0] == null || args[0] is $null));
-
-  @override
   bool operator ==(Object other) => other is $null;
 
   @override
@@ -107,13 +74,165 @@ class $null implements $Instance {
 
 /// dart_eval [$Instance] representation of a [bool]
 class $bool implements $Instance {
-  $bool(this.$value) : _superclass = $Object($value);
+  /// Wrap a [bool] in a [$bool]. Only two instances exist.
+  factory $bool(bool value) => value ? _true : _false;
+
+  $bool._(this.$value) : _superclass = $Object($value);
+
+  static final $bool _true = $bool._(true);
+  static final $bool _false = $bool._(false);
 
   static const $declaration = BridgeClassDef(
-    BridgeClassType(BridgeTypeRef(CoreTypes.bool), isAbstract: true),
-    constructors: {},
+    BridgeClassType(
+      BridgeTypeRef(CoreTypes.bool),
+      $extends: BridgeTypeRef(CoreTypes.object),
+      isAbstract: true,
+    ),
+    constructors: {
+      'fromEnvironment': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'name',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'defaultValue',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              true,
+            ),
+          ],
+        ),
+        isFactory: true,
+      ),
+    },
     methods: {
-      // Other bool methods defined in builtins.dart
+      'hasEnvironment': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'name',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+        isStatic: true,
+      ),
+      'parse': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'source',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'caseSensitive',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              true,
+            ),
+          ],
+        ),
+        isStatic: true,
+      ),
+      'tryParse': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(
+            BridgeTypeRef(CoreTypes.bool),
+            nullable: true,
+          ),
+          params: [
+            BridgeParameter(
+              'source',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'caseSensitive',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              true,
+            ),
+          ],
+        ),
+        isStatic: true,
+      ),
+      '&&': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '||': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '&': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '|': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '^': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '!': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [],
+        ),
+      ),
     },
     wrap: true,
   );
@@ -127,11 +246,17 @@ class $bool implements $Instance {
   $Value? $getProperty(Runtime runtime, String identifier) {
     switch (identifier) {
       case '&&':
-        return __and;
+        return $Closure(__and.func, this);
       case '||':
-        return __or;
+        return $Closure(__or.func, this);
+      case '&':
+        return $Closure(__bitAnd.func, this);
+      case '|':
+        return $Closure(__bitOr.func, this);
+      case '^':
+        return $Closure(__bitXor.func, this);
       case '!':
-        return __not;
+        return $Closure(__not.func, this);
     }
     return _superclass.$getProperty(runtime, identifier);
   }
@@ -139,23 +264,131 @@ class $bool implements $Instance {
   @override
   void $setProperty(Runtime runtime, String identifier, $Value value) {}
 
+  /// Wrapper for the [bool.fromEnvironment] constructor
+  static $Value? $fromEnvironment(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final name = (r as $Value).$value as String;
+    final libraryValue = sdkLibraryEnvironment[name];
+    if (libraryValue != null) {
+      return $bool(
+        bool.tryParse(libraryValue) ?? (s as $Value?)?.$value ?? false,
+      );
+    }
+    return $bool(
+      bool.fromEnvironment(name, defaultValue: (s as $Value?)?.$value ?? false),
+    );
+  }
+
+  /// Wrapper for the [bool.hasEnvironment] static method
+  static $Value? $hasEnvironment(
+    Runtime runtime,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final name = (r as $Value).$value as String;
+    return $bool(
+      sdkLibraryEnvironment.containsKey(name) || bool.hasEnvironment(name),
+    );
+  }
+
+  /// Wrapper for the [bool.parse] static method
+  static $Value? $parse(Runtime runtime, Object? r, Object? s, Object? c) {
+    return $bool(
+      bool.parse(
+        (r as $Value?)!.$value,
+        caseSensitive: (s as $Value?)?.$value ?? true,
+      ),
+    );
+  }
+
+  /// Wrapper for the [bool.tryParse] static method
+  static $Value? $tryParse(Runtime runtime, Object? r, Object? s, Object? c) {
+    final result = bool.tryParse(
+      (r as $Value?)!.$value,
+      caseSensitive: (s as $Value?)?.$value ?? true,
+    );
+    return result == null ? const $null() : $bool(result);
+  }
+
   static const $Function __and = $Function(_and);
 
-  static $Value? _and(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _and(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     return $bool(target!.$value && other!.$value);
   }
 
   static const $Function __or = $Function(_or);
 
-  static $Value? _or(Runtime runtime, $Value? target, List<$Value?> args) {
-    final other = args[0];
+  static $Value? _or(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
     return $bool(target!.$value || other!.$value);
+  }
+
+  static const $Function __bitAnd = $Function(_bitAnd);
+
+  static $Value? _bitAnd(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
+    return $bool(target!.$value & other!.$value);
+  }
+
+  static const $Function __bitOr = $Function(_bitOr);
+
+  static $Value? _bitOr(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
+    return $bool(target!.$value | other!.$value);
+  }
+
+  static const $Function __bitXor = $Function(_bitXor);
+
+  static $Value? _bitXor(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final other = (r as $Value?);
+    return $bool(target!.$value ^ other!.$value);
   }
 
   static const $Function __not = $Function(_not);
 
-  static $Value? _not(Runtime runtime, $Value? target, List<$Value?> args) {
+  static $Value? _not(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
     return $bool(!target!.$value);
   }
 
@@ -188,7 +421,13 @@ class $String implements $Instance {
   static const $declaration = BridgeClassDef(
     BridgeClassType(
       BridgeTypeRef(CoreTypes.string),
-      $implements: [BridgeTypeRef(CoreTypes.pattern)],
+      $extends: BridgeTypeRef(CoreTypes.object),
+      $implements: [
+        BridgeTypeRef(CoreTypes.comparable, [
+          BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+        ]),
+        BridgeTypeRef(CoreTypes.pattern),
+      ],
       isAbstract: true,
     ),
     constructors: {
@@ -233,9 +472,430 @@ class $String implements $Instance {
         ),
         isFactory: true,
       ),
+      'fromEnvironment': BridgeConstructorDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'name',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'defaultValue',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              true,
+            ),
+          ],
+        ),
+        isFactory: true,
+      ),
     },
     methods: {
-      // Other string methods defined in builtins.dart
+      '*': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'times',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      '+': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'codeUnitAt': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'index',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'compareTo': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'contains': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'startIndex',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'endsWith': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'other',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'indexOf': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'pattern',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'lastIndexOf': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+          params: [
+            BridgeParameter(
+              'pattern',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'padLeft': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'width',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+            BridgeParameter(
+              'padding',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'padRight': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'width',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+            BridgeParameter(
+              'padding',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'replaceAll': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'from',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'replace',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'replaceAllMapped': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'from',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'replace',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.string),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'match',
+                        BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.match)),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'replaceFirstMapped': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'from',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'replace',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.string),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'match',
+                        BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.match)),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              false,
+            ),
+            BridgeParameter(
+              'startIndex',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+              defaultValueSource: '0',
+            ),
+          ],
+        ),
+      ),
+      'splitMapJoin': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'pattern',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+          ],
+          namedParams: [
+            BridgeParameter(
+              'onMatch',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.string),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'match',
+                        BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.match)),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+                nullable: true,
+              ),
+              true,
+            ),
+            BridgeParameter(
+              'onNonMatch',
+              BridgeTypeAnnotation(
+                BridgeTypeRef.genericFunction(
+                  BridgeFunctionDef(
+                    returns: BridgeTypeAnnotation(
+                      BridgeTypeRef(CoreTypes.string),
+                    ),
+                    params: [
+                      BridgeParameter(
+                        'string',
+                        BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+                        false,
+                      ),
+                    ],
+                  ),
+                ),
+                nullable: true,
+              ),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'replaceFirst': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'from',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'to',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+            BridgeParameter(
+              'startIndex',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'replaceRange': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+            BridgeParameter(
+              'end',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.int),
+                nullable: true,
+              ),
+              false,
+            ),
+            BridgeParameter(
+              'replacement',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+              false,
+            ),
+          ],
+        ),
+      ),
+      'startsWith': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+          params: [
+            BridgeParameter(
+              'pattern',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.pattern)),
+              false,
+            ),
+            BridgeParameter(
+              'index',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'substring': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [
+            BridgeParameter(
+              'start',
+              BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+              false,
+            ),
+            BridgeParameter(
+              'end',
+              BridgeTypeAnnotation(
+                BridgeTypeRef(CoreTypes.int),
+                nullable: true,
+              ),
+              true,
+            ),
+          ],
+        ),
+      ),
+      'toLowerCase': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+      ),
+      'toUpperCase': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+      ),
+      'trim': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+      ),
+      'trimLeft': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+      ),
+      'trimRight': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.string)),
+          params: [],
+        ),
+      ),
       'split': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
@@ -268,6 +928,21 @@ class $String implements $Instance {
       ),
     },
     getters: {
+      'length': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
+        ),
+      ),
+      'isEmpty': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
+      'isNotEmpty': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.bool)),
+        ),
+      ),
       'codeUnits': BridgeMethodDef(
         BridgeFunctionDef(
           returns: BridgeTypeAnnotation(
@@ -275,6 +950,11 @@ class $String implements $Instance {
               BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.int)),
             ]),
           ),
+        ),
+      ),
+      'runes': BridgeMethodDef(
+        BridgeFunctionDef(
+          returns: BridgeTypeAnnotation(BridgeTypeRef(CoreTypes.runes)),
         ),
       ),
     },
@@ -287,39 +967,62 @@ class $String implements $Instance {
   final $Instance _superclass;
 
   static void configureForRuntime(Runtime runtime) {
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       'dart:core',
       'String.fromCharCode',
       _fromCharCode,
     );
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       'dart:core',
       'String.fromCharCodes',
       _fromCharCodes,
+    );
+    runtime.registerBridgeFuncRegisters(
+      'dart:core',
+      'String.fromEnvironment',
+      _fromEnvironment,
+    );
+  }
+
+  static $Value? _fromEnvironment(
+    final Runtime runtime,
+    final Object? r,
+    final Object? s,
+    final Object? c,
+  ) {
+    final name = (r as $Value).$value as String;
+    final libraryValue = sdkLibraryEnvironment[name];
+    if (libraryValue != null) return $String(libraryValue);
+    return $String(
+      String.fromEnvironment(name, defaultValue: (s as $Value?)?.$value ?? ''),
     );
   }
 
   static $Value? _fromCharCode(
     final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    final Object? s,
+    final Object? c,
   ) {
-    return $String(String.fromCharCode(args[0]?.$value));
+    return $String(String.fromCharCode((r as $Value?)?.$value));
   }
 
   static $Value? _fromCharCodes(
     final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    final Object? s,
+    final Object? c,
   ) {
-    final charCodes = (args[0]!.$value as Iterable).map(
+    final charCodes = ((r as $Value).$value as Iterable).map(
       (e) => (e is $Value ? e.$reified : e) as int,
     );
     int? end;
     try {
-      end = args[2]?.$value as int?;
+      end = (c as $Value?)?.$value as int?;
     } catch (_) {}
-    return $String(String.fromCharCodes(charCodes, args[1]?.$value ?? 0, end));
+    return $String(
+      String.fromCharCodes(charCodes, (s as $Value?)?.$value ?? 0, end),
+    );
   }
 
   @override
@@ -332,51 +1035,72 @@ class $String implements $Instance {
       case 'isNotEmpty':
         return $bool($value.isNotEmpty);
       case '+':
-        return __concat;
+        return $Closure(__concat.func, this);
       case '*':
-        return __multiply;
+        return $Closure(__repeat.func, this);
       case '[]':
-        return __index;
+        return $Closure(__index.func, this);
       case 'codeUnitAt':
-        return __codeUnitAt;
+        return $Closure(__codeUnitAt.func, this);
+      case 'runes':
+        return $Runes.wrap($value.runes);
       case 'codeUnits':
-        return wrapList<int>($value.codeUnits, (e) => $int(e));
+        final listType = runtime.internParameterizedType(CoreTypes.list, [
+          runtime.lookupType(CoreTypes.int),
+        ]);
+        return $List.view<int>(
+          $value.codeUnits,
+          (value) => $int(value),
+          runtimeTypeId: listType,
+          runtime: runtime,
+        );
       case 'compareTo':
-        return __compareTo;
+        return $Closure(__compareTo.func, this);
       case 'contains':
-        return __contains;
+        return $Closure(__contains.func, this);
       case 'endsWith':
-        return __endsWith;
+        return $Closure(__endsWith.func, this);
       case 'indexOf':
-        return __indexOf;
+        return $Closure(__indexOf.func, this);
       case 'lastIndexOf':
-        return __lastIndexOf;
+        return $Closure(__lastIndexOf.func, this);
       case 'padLeft':
-        return __padLeft;
+        return $Closure(__padLeft.func, this);
       case 'padRight':
-        return __padRight;
+        return $Closure(__padRight.func, this);
       case 'replaceAll':
-        return __replaceAll;
+        return $Closure(__replaceAll.func, this);
+      case 'replaceAllMapped':
+        return $Closure(__replaceAllMapped.func, this);
+      case 'replaceFirstMapped':
+        return $Closure(__replaceFirstMapped.func, this);
       case 'replaceFirst':
-        return __replaceFirst;
+        return $Closure(__replaceFirst.func, this);
       case 'replaceRange':
-        return __replaceRange;
+        return $Closure(__replaceRange.func, this);
       case 'startsWith':
-        return __startsWith;
+        return $Closure(__startsWith.func, this);
       case 'split':
-        return __split;
+        return $Closure(__split.func, this);
+      case 'splitMapJoin':
+        return $Closure.withNamed(
+          __splitMapJoin.func,
+          this,
+          positionalParameterCount: 1,
+          namedParameters: const ['onMatch', 'onNonMatch'],
+        );
       case 'substring':
-        return __substring;
+        return $Closure(__substring.func, this);
       case 'toLowerCase':
-        return __toLowerCase;
+        return $Closure(__toLowerCase.func, this);
       case 'toUpperCase':
-        return __toUpperCase;
+        return $Closure(__toUpperCase.func, this);
       case 'trim':
-        return __trim;
+        return $Closure(__trim.func, this);
       case 'trimLeft':
-        return __trimLeft;
+        return $Closure(__trimLeft.func, this);
       case 'trimRight':
-        return __trimRight;
+        return $Closure(__trimRight.func, this);
     }
 
     return _superclass.$getProperty(runtime, identifier);
@@ -397,23 +1121,13 @@ class $String implements $Instance {
   static $Value? _concat(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0] as $String;
+    final other = (r as $Value?) as $String;
     return $String(target.$value + other.$value);
-  }
-
-  static const $Function __multiply = $Function(_multiply);
-
-  static $Value? _multiply(
-    final Runtime runtime,
-    final $Value? target,
-    final List<$Value?> args,
-  ) {
-    target as $String;
-    final times = args[0]!.$value as int;
-    return $String(target.$value * times);
   }
 
   static const $Function __index = $Function(_index);
@@ -421,10 +1135,12 @@ class $String implements $Instance {
   static $Value? _index(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final index = args[0] as $int;
+    final index = (r as $Value?) as $int;
     return $String(target.$value[index.$value]);
   }
 
@@ -433,10 +1149,21 @@ class $String implements $Instance {
   static $Value? _codeUnitAt(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final index = args[0] as $int;
+    if (TypedInterop.callableCount(c) != 1) {
+      throw NoSuchMethodError.withInvocation(
+        target.$value,
+        Invocation.method(#codeUnitAt, [
+          for (final argument in TypedInterop.callableArgs(r, s, c))
+            argument?.$reified,
+        ]),
+      );
+    }
+    final index = (r as $Value?) as $int;
     return $int(target.$value.codeUnitAt(index.$value));
   }
 
@@ -445,10 +1172,12 @@ class $String implements $Instance {
   static $Value? _compareTo(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0] as $String;
+    final other = (r as $Value?) as $String;
     return $int(target.$value.compareTo(other.$value));
   }
 
@@ -457,11 +1186,16 @@ class $String implements $Instance {
   static $Value? _contains(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0] as $String;
-    return $bool(target.$value.contains(other.$value));
+    final pattern = (r as $Value?)!.$value as Pattern;
+    final start = (c is int ? c : 2 + (c as List).length) > 1
+        ? (s as $int).$value
+        : 0;
+    return $bool(target.$value.contains(pattern, start));
   }
 
   static const $Function __endsWith = $Function(_endsWith);
@@ -469,10 +1203,12 @@ class $String implements $Instance {
   static $Value? _endsWith(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0] as $String;
+    final other = (r as $Value?) as $String;
     return $bool(target.$value.endsWith(other.$value));
   }
 
@@ -481,11 +1217,16 @@ class $String implements $Instance {
   static $Value? _indexOf(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0]!;
-    final start = args.length > 1 ? args[1] as $int : null;
+    final other = (r as $Value?)!;
+    final start =
+        ((c is int ? c : 2 + (c as List).length) > 1) && (s as $Value?) is $int
+        ? s as $int
+        : null;
     if (start != null) {
       return $int(target.$value.indexOf(other.$value, start.$value));
     } else {
@@ -498,11 +1239,16 @@ class $String implements $Instance {
   static $Value? _lastIndexOf(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final other = args[0]!;
-    final start = args.length > 1 ? args[1] as $int : null;
+    final other = (r as $Value?)!;
+    final start =
+        ((c is int ? c : 2 + (c as List).length) > 1) && (s as $Value?) is $int
+        ? s as $int
+        : null;
     if (start != null) {
       return $int(target.$value.lastIndexOf(other.$value, start.$value));
     } else {
@@ -515,11 +1261,17 @@ class $String implements $Instance {
   static $Value? _padLeft(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final width = args[0] as $int;
-    final padding = args.length > 1 ? args[1] as $String : null;
+    final width = (r as $Value?) as $int;
+    final padding =
+        ((c is int ? c : 2 + (c as List).length) > 1) &&
+            (s as $Value?) is $String
+        ? s as $String
+        : null;
     if (padding != null) {
       return $String(target.$value.padLeft(width.$value, padding.$value));
     } else {
@@ -532,11 +1284,17 @@ class $String implements $Instance {
   static $Value? _padRight(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final width = args[0] as $int;
-    final padding = args.length > 1 ? args[1] as $String : null;
+    final width = (r as $Value?) as $int;
+    final padding =
+        ((c is int ? c : 2 + (c as List).length) > 1) &&
+            (s as $Value?) is $String
+        ? s as $String
+        : null;
     if (padding != null) {
       return $String(target.$value.padRight(width.$value, padding.$value));
     } else {
@@ -544,16 +1302,75 @@ class $String implements $Instance {
     }
   }
 
+  static const $Function __repeat = $Function(_repeat);
+
+  static $Value? _repeat(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) => $String((target as $String).$value * ((r as $Value).$reified as int));
+
   static const $Function __replaceAll = $Function(_replaceAll);
+
+  static const $Function __replaceAllMapped = $Function(_replaceAllMapped);
+
+  static $Value? _replaceAllMapped(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final from = (r as $Value).$reified as Pattern;
+    final replace = s as EvalCallable;
+    return $String(
+      (target as $String).$value.replaceAllMapped(from, (match) {
+        final result = replace.call(runtime, null, $Match.wrap(match), null, 1);
+        return (result as $Value).$reified as String;
+      }),
+    );
+  }
+
+  static const $Function __replaceFirstMapped = $Function(_replaceFirstMapped);
+
+  static $Value? _replaceFirstMapped(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final from = (r as $Value).$reified as Pattern;
+    final replace = s as EvalCallable;
+    final optionalArguments = c is List<Object?> ? c : const <Object?>[];
+    final firstOptionalArgument = optionalArguments.isEmpty
+        ? null
+        : optionalArguments.first;
+    final startIndex =
+        ((c is int ? c : 2 + optionalArguments.length) > 2) &&
+            firstOptionalArgument is $int
+        ? firstOptionalArgument.$value
+        : 0;
+    return $String(
+      (target as $String).$value.replaceFirstMapped(from, (match) {
+        final result = replace.call(runtime, null, $Match.wrap(match), null, 1);
+        return (result as $Value).$reified as String;
+      }, startIndex),
+    );
+  }
 
   static $Value? _replaceAll(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final from = args[0]!.$value;
-    final replace = args[1]!.$value;
+    final from = (r as $Value?)!.$value;
+    final replace = (s as $Value?)!.$value;
     return $String(target.$value.replaceAll(from, replace));
   }
 
@@ -562,12 +1379,18 @@ class $String implements $Instance {
   static $Value? _replaceFirst(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final from = args[0]!.$value;
-    final to = args[1]!.$value;
-    final startIndex = args.length > 2 ? args[2] as $int : null;
+    final from = (r as $Value?)!.$value;
+    final to = (s as $Value?)!.$value;
+    final startIndex =
+        ((c is int ? c : 2 + (c as List).length) > 2) &&
+            ((c as List<Object?>)[0] as $Value?) is $int
+        ? (c[0] as $Value?) as $int
+        : null;
     if (startIndex != null) {
       return $String(target.$value.replaceFirst(from, to, startIndex.$value));
     } else {
@@ -580,12 +1403,14 @@ class $String implements $Instance {
   static $Value? _replaceRange(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final start = args[0] as $int;
-    final end = args[1] is $int ? args[1] as $int : $null();
-    final replacement = args[2] as $String;
+    final start = (r as $Value?) as $int;
+    final end = (s as $Value?) is $int ? s as $int : $null();
+    final replacement = ((c as List<Object?>)[0] as $Value?) as $String;
     return $String(
       target.$value.replaceRange(start.$value, end.$value, replacement.$value),
     );
@@ -596,11 +1421,16 @@ class $String implements $Instance {
   static $Value? _startsWith(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final pattern = args[0] as $String;
-    final index = args.length > 1 ? args[1] as $int : null;
+    final pattern = (r as $Value?) as $String;
+    final index =
+        ((c is int ? c : 2 + (c as List).length) > 1) && (s as $Value?) is $int
+        ? s as $int
+        : null;
     if (index != null) {
       return $bool(target.$value.startsWith(pattern.$value, index.$value));
     } else {
@@ -613,13 +1443,122 @@ class $String implements $Instance {
   static $Value? _split(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final pattern = args[0] as $String;
+    final pattern = r as $Value;
+    final listType = runtime.internParameterizedType(CoreTypes.list, [
+      runtime.lookupType(CoreTypes.string),
+    ]);
+    if (pattern is TypedInstance) {
+      return $List.wrap(
+        _splitGuestPattern(runtime, target.$value, pattern),
+        runtimeTypeId: listType,
+        runtime: runtime,
+      );
+    }
+    final hostPattern = pattern is $String
+        ? pattern.$value
+        : pattern.$reified as Pattern;
     return $List.wrap(
-      target.$value.split(pattern.$value).map((e) => $String(e)).toList(),
+      target.$value.split(hostPattern).map((e) => $String(e)).toList(),
+      runtimeTypeId: listType,
+      runtime: runtime,
     );
+  }
+
+  static const $Function __splitMapJoin = $Function(_splitMapJoin);
+
+  static $Value? _splitMapJoin(
+    Runtime runtime,
+    $Value? target,
+    Object? r,
+    Object? s,
+    Object? c,
+  ) {
+    final source = (target as $String).$value;
+    final patternValue = r as $Value;
+    if (patternValue is TypedInstance) {
+      throw UnsupportedError(
+        'String.splitMapJoin requires a native Pattern implementation',
+      );
+    }
+    final pattern = patternValue is $String
+        ? patternValue.$value
+        : patternValue.$reified as Pattern;
+    final onMatch = s is EvalCallable ? s : null;
+    final namedTail = c is List<Object?> ? c : const <Object?>[];
+    final onNonMatch = namedTail.isNotEmpty && namedTail.first is EvalCallable
+        ? namedTail.first as EvalCallable
+        : null;
+
+    return $String(
+      source.splitMapJoin(
+        pattern,
+        onMatch: onMatch == null
+            ? null
+            : (match) =>
+                  ((onMatch.call(runtime, null, $Match.wrap(match), null, 1)
+                              as $Value)
+                          .$reified)
+                      as String,
+        onNonMatch: onNonMatch == null
+            ? null
+            : (text) =>
+                  ((onNonMatch.call(runtime, null, $String(text), null, 1)
+                              as $Value)
+                          .$reified)
+                      as String,
+      ),
+    );
+  }
+
+  static List<$String> _splitGuestPattern(
+    Runtime runtime,
+    String source,
+    $Value pattern,
+  ) {
+    final matches =
+        runtime.invokeTypedObject(
+              pattern,
+              'allMatches',
+              1,
+              $String(source),
+              null,
+            )!
+            as $Instance;
+    final iterator = matches.$getProperty(runtime, 'iterator')! as $Instance;
+    bool moveNext() =>
+        (runtime.invokeTypedObject(iterator, 'moveNext', 0, null, null)
+                as $bool)
+            .$value;
+
+    final length = source.length;
+    if (length == 0 && moveNext()) return [];
+    final result = <$String>[];
+    var startIndex = 0;
+    var previousIndex = 0;
+    while (true) {
+      if (startIndex == length || !moveNext()) {
+        break;
+      }
+      final match = iterator.$getProperty(runtime, 'current')! as $Instance;
+      final matchStart = (match.$getProperty(runtime, 'start') as $int).$value;
+      if (matchStart == length) {
+        break;
+      }
+      final matchEnd = (match.$getProperty(runtime, 'end') as $int).$value;
+      if (startIndex == matchEnd && matchEnd == previousIndex) {
+        ++startIndex;
+        continue;
+      }
+      result.add($String(source.substring(previousIndex, matchStart)));
+      startIndex = previousIndex = matchEnd;
+    }
+    result.add($String(source.substring(previousIndex)));
+    return result;
   }
 
   static const $Function __substring = $Function(_substring);
@@ -627,11 +1566,16 @@ class $String implements $Instance {
   static $Value? _substring(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     target as $String;
-    final start = args[0] as $int;
-    final end = args.length > 1 ? args[1] as $int : null;
+    final start = (r as $Value?) as $int;
+    final end =
+        ((c is int ? c : 2 + (c as List).length) > 1) && (s as $Value?) is $int
+        ? s as $int
+        : null;
     return $String(target.$value.substring(start.$value, end?.$value));
   }
 
@@ -640,7 +1584,9 @@ class $String implements $Instance {
   static $Value? _toLowerCase(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $String((target!.$value as String).toLowerCase());
   }
@@ -650,7 +1596,9 @@ class $String implements $Instance {
   static $Value? _toUpperCase(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $String((target!.$value as String).toUpperCase());
   }
@@ -660,7 +1608,9 @@ class $String implements $Instance {
   static $Value? _trim(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $String((target!.$value as String).trim());
   }
@@ -670,7 +1620,9 @@ class $String implements $Instance {
   static $Value? _trimLeft(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $String((target!.$value as String).trimLeft());
   }
@@ -680,7 +1632,9 @@ class $String implements $Instance {
   static $Value? _trimRight(
     final Runtime runtime,
     final $Value? target,
-    final List<$Value?> args,
+    final Object? r,
+    Object? s,
+    Object? c,
   ) {
     return $String((target!.$value as String).trimRight());
   }

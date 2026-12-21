@@ -1,5 +1,7 @@
 import 'package:analyzer/dart/element/element.dart';
 import 'package:dart_eval/src/eval/bindgen/context.dart';
+import 'package:dart_eval/src/eval/bindgen/parameters.dart';
+import 'package:dart_eval/src/eval/bindgen/static_constants.dart';
 
 String bindConfigureForRuntime(
   BindgenContext ctx,
@@ -7,11 +9,18 @@ String bindConfigureForRuntime(
   bool isBridge = false,
 }) =>
     '''
+/// Configure this class for use in a [Runtime]
 static void configureForRuntime(Runtime runtime) {
   ${constructorsForRuntime(ctx, element, isBridge: isBridge)}
   ${staticMethodsForRuntime(ctx, element, isBridge: isBridge)}
   ${staticGettersForRuntime(ctx, element, isBridge: isBridge)}
+  ${compactStaticConstants(ctx, element)?.runtimeRegistrations ?? ''}
   ${staticSettersForRuntime(ctx, element, isBridge: isBridge)}
+}
+
+/// Configure this class for use during compilation
+static void configureForCompile(BridgeDeclarationRegistry registry) {
+  registry.defineBridgeClass(\$declaration);
 }
 ''';
 
@@ -23,6 +32,11 @@ static void configureForRuntime(Runtime runtime) {
   ${staticGettersForRuntime(ctx, element)}
   ${staticSettersForRuntime(ctx, element)}
 }
+
+/// Configure this enum for use during compilation
+static void configureForCompile(BridgeDeclarationRegistry registry) {
+  registry.defineBridgeEnum(\$declaration);
+}
 ''';
 
 String bindConfigureFunctionForRuntime(
@@ -30,9 +44,10 @@ String bindConfigureFunctionForRuntime(
   TopLevelFunctionElement element,
 ) {
   final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  final member = ctx.libraryConfig?.functions[element.name];
   return '''
 static void configureForRuntime(Runtime runtime) {
-  return runtime.registerBridgeFunc('$uri', '${element.name!.replaceAll(r'$', r'\$')}', const \$${element.name}Fn().call);
+  return runtime.registerBridgeFuncRegisters('$uri', '${(member?.rename ?? element.name!).replaceAll(r'$', r'\$')}', \$${element.name}Fn.callRegisters);
 }
 ''';
 }
@@ -43,7 +58,7 @@ String enumValuesForRuntime(BindgenContext ctx, EnumElement element) {
     runtime.registerBridgeEnumValues(
       '$uri',
       '${element.name}',
-      \$${element.name}._\$values
+      ${ctx.wrapperName(element)}._\$values
     );
   ''';
 }
@@ -53,11 +68,36 @@ String constructorsForRuntime(
   ClassElement element, {
   bool isBridge = false,
 }) {
-  return element.constructors
+  final emitted = element.constructors
       .where(
-        (cstr) => (!element.isAbstract || cstr.isFactory) && !cstr.isPrivate,
+        (cstr) =>
+            (isBridge || !element.isAbstract || cstr.isFactory) &&
+            !cstr.isPrivate &&
+            ctx.memberIncluded(cstr.name ?? '', 'constructor'),
       )
       .map((e) => constructorForRuntime(ctx, element, e, isBridge: isBridge))
+      .join('\n');
+  return emitted + _syntheticConstructorsForRuntime(ctx, element);
+}
+
+String _syntheticConstructorsForRuntime(
+  BindgenContext ctx,
+  ClassElement element,
+) {
+  final synthetic = ctx.classConfig?.synthetic ?? const [];
+  final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  return synthetic
+      .where((s) => s.kind == 'constructor')
+      .map(
+        (s) =>
+            '''
+    runtime.registerBridgeFuncRegisters(
+      '$uri',
+      '${element.name}.${s.name}',
+      ${ctx.wrapperName(element)}.${memberWrapperName(s.name)}
+    );
+  ''',
+      )
       .join('\n');
 }
 
@@ -67,21 +107,22 @@ String constructorForRuntime(
   ConstructorElement constructor, {
   bool isBridge = false,
 }) {
-  var name = constructor.name ?? '';
+  final member = ctx.memberConfig(constructor.name ?? '', 'constructor');
+  var name = member?.rename ?? constructor.name ?? '';
   if (name == 'new') {
     name = '';
   }
   final fullyQualifiedConstructorId = '${element.name}.$name';
 
-  final staticName = constructor.name ?? '';
+  final staticName = member?.rename ?? constructor.name ?? '';
   final uri = ctx.libOverrides[element.name] ?? ctx.uri;
   final bridgeParam = isBridge ? ', isBridge: true' : '';
 
   return '''
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       '$uri',
       '$fullyQualifiedConstructorId',
-      \$${element.name}${isBridge ? '\$bridge' : ''}.\$$staticName
+      ${ctx.wrapperName(element)}${isBridge ? '\$bridge' : ''}.${memberWrapperName(staticName)}
       $bridgeParam
     );
   ''';
@@ -92,9 +133,37 @@ String staticMethodsForRuntime(
   InterfaceElement element, {
   bool isBridge = false,
 }) {
-  return element.methods
-      .where((e) => e.isStatic && !e.isOperator && !e.isPrivate)
+  final emitted = element.methods
+      .where(
+        (e) =>
+            e.isStatic &&
+            !e.isOperator &&
+            !e.isPrivate &&
+            ctx.memberIncluded(e.name!, 'static'),
+      )
       .map((e) => staticMethodForRuntime(ctx, element, e, isBridge: isBridge))
+      .join('\n');
+  return emitted + _syntheticStaticsForRuntime(ctx, element);
+}
+
+String _syntheticStaticsForRuntime(
+  BindgenContext ctx,
+  InterfaceElement element,
+) {
+  final synthetic = ctx.classConfig?.synthetic ?? const [];
+  final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  return synthetic
+      .where((s) => s.kind == 'static')
+      .map(
+        (s) =>
+            '''
+    runtime.registerBridgeFuncRegisters(
+      '$uri',
+      '${element.name}.${s.name}',
+      ${ctx.wrapperName(element)}.${memberWrapperName(s.name)}
+    );
+  ''',
+      )
       .join('\n');
 }
 
@@ -104,12 +173,14 @@ String staticMethodForRuntime(
   MethodElement method, {
   bool isBridge = false,
 }) {
+  final member = ctx.memberConfig(method.name!, 'static');
   final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  final name = member?.rename ?? method.name;
   return '''
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       '$uri',
-      '${element.name}.${method.name}',
-      \$${element.name}${isBridge ? '\$bridge' : ''}.\$${method.name}
+      '${element.name}.$name',
+      ${ctx.wrapperName(element)}${isBridge ? '\$bridge' : ''}.${memberWrapperName(name!)}
     );
   ''';
 }
@@ -119,15 +190,40 @@ String staticGettersForRuntime(
   InterfaceElement element, {
   bool isBridge = false,
 }) {
-  return element.getters
+  final compactNames = compactStaticConstants(ctx, element)?.fieldNames;
+  final emitted = element.getters
       .where(
         (e) =>
             e.isStatic &&
             !e.isPrivate &&
+            !(compactNames?.contains(e.name) ?? false) &&
+            ctx.memberIncluded(e.name!, 'static') &&
             (e.nonSynthetic is! FieldElement ||
                 !(e.nonSynthetic as FieldElement).isEnumConstant),
       )
       .map((e) => staticGetterForRuntime(ctx, element, e, isBridge: isBridge))
+      .join('\n');
+  return emitted + _syntheticStaticGettersForRuntime(ctx, element);
+}
+
+String _syntheticStaticGettersForRuntime(
+  BindgenContext ctx,
+  InterfaceElement element,
+) {
+  final synthetic = ctx.classConfig?.synthetic ?? const [];
+  final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  return synthetic
+      .where((s) => s.kind == 'getter' && s.isStatic)
+      .map(
+        (s) =>
+            '''
+    runtime.registerBridgeFuncRegisters(
+      '$uri',
+      '${element.name}.${s.name}*g',
+      ${ctx.wrapperName(element)}.${memberWrapperName(s.name)}
+    );
+  ''',
+      )
       .join('\n');
 }
 
@@ -137,12 +233,14 @@ String staticGetterForRuntime(
   PropertyAccessorElement getter, {
   bool isBridge = false,
 }) {
+  final member = ctx.memberConfig(getter.name!, 'static');
   final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  final name = member?.rename ?? getter.name;
   return '''
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       '$uri',
-      '${element.name}.${getter.name}*g',
-      \$${element.name}${isBridge ? '\$bridge' : ''}.\$${getter.name}
+      '${element.name}.$name*g',
+      ${ctx.wrapperName(element)}${isBridge ? '\$bridge' : ''}.${memberWrapperName(name!)}
     );
   ''';
 }
@@ -153,7 +251,10 @@ String staticSettersForRuntime(
   bool isBridge = false,
 }) {
   return element.setters
-      .where((e) => e.isStatic && !e.isPrivate)
+      .where(
+        (e) =>
+            e.isStatic && !e.isPrivate && ctx.memberIncluded(e.name!, 'static'),
+      )
       .map((e) => staticSetterForRuntime(ctx, element, e, isBridge: isBridge))
       .join('\n');
 }
@@ -164,12 +265,14 @@ String staticSetterForRuntime(
   PropertyAccessorElement setter, {
   bool isBridge = false,
 }) {
+  final member = ctx.memberConfig(setter.name!, 'static');
   final uri = ctx.libOverrides[element.name] ?? ctx.uri;
+  final name = member?.rename ?? setter.name;
   return '''
-    runtime.registerBridgeFunc(
+    runtime.registerBridgeFuncRegisters(
       '$uri',
-      '${element.name}.${setter.name}*s',
-      \$${element.name}${isBridge ? '\$bridge' : ''}.set\$${setter.name}
+      '${element.name}.$name*s',
+      ${ctx.wrapperName(element)}${isBridge ? '\$bridge' : ''}.set${memberWrapperName(name!)}
     );
   ''';
 }

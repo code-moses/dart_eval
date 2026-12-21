@@ -1,3 +1,5 @@
+import 'package:control_flow_graph/control_flow_graph.dart' show Assign;
+import 'package:dart_eval/src/eval/ir/types.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
@@ -6,16 +8,103 @@ import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/binary.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/equality.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/invoke.dart';
-import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
 import 'package:dart_eval/src/eval/compiler/reference.dart';
-import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import '../values/abi.dart';
+import '../invocation/accessors.dart';
+import '../invocation/resolver.dart';
+import 'pattern_type.dart';
+import 'object_pattern_type.dart';
+import '../macros/branch.dart'
+    show compileNullCondition, compileNonNullCondition, macroBranch;
+import '../statement/statement.dart';
+import 'conversion.dart';
+import 'type_check.dart';
+import 'promotion.dart';
 
-enum PatternBindContext { none, declare, declareFinal, matching }
+enum PatternBindContext {
+  none,
+  declare,
+  declareFinal,
+  matching,
+  forEach,
+  forEachFinal;
+
+  bool get declares =>
+      this == declare ||
+      this == declareFinal ||
+      this == forEach ||
+      this == forEachFinal;
+
+  bool get isFinal => this == declareFinal || this == forEachFinal;
+
+  bool get usesAssignmentContext =>
+      this != matching && this != forEach && this != forEachFinal;
+}
+
+/// The success edge continues matching; failures select the next alternative.
+abstract interface class PatternMatchContinuation {
+  void requireMatch(Variable condition);
+  Variable matchOr(
+    LogicalOrPattern pattern,
+    Variable subject,
+    PatternBindContext patternContext,
+    PromotionSlot? sourceSlot,
+  );
+  bool get deferCaptures;
+  void assignVariable(AssignedVariablePattern pattern, Variable value);
+}
+
+/// The names a pattern binds — [declared] selects declared variables (fresh
+/// bindings, e.g. `var (a, b) = ...`) vs assigned variables (writes to
+/// existing locals, e.g. `(a, b) = ...`).
+Iterable<String> patternBoundNames(
+  AstNode pattern, {
+  required bool declared,
+}) sync* {
+  switch (pattern) {
+    case DeclaredVariablePattern pat:
+      if (declared && pat.name.lexeme != '_') yield pat.name.lexeme;
+    case AssignedVariablePattern pat:
+      if (!declared) yield pat.name.lexeme;
+    case RecordPattern pat:
+      yield* pat.fields.expand(
+        (f) => patternBoundNames(f.pattern, declared: declared),
+      );
+    case ListPattern pat:
+      yield* pat.elements.expand(
+        (e) => patternBoundNames(e, declared: declared),
+      );
+    case RestPatternElement(:final pattern):
+      if (pattern != null) {
+        yield* patternBoundNames(pattern, declared: declared);
+      }
+    case MapPattern pat:
+      yield* pat.elements.whereType<MapPatternEntry>().expand(
+        (entry) => patternBoundNames(entry.value, declared: declared),
+      );
+    case ParenthesizedPattern pat:
+      yield* patternBoundNames(pat.pattern, declared: declared);
+    case LogicalOrPattern pat:
+      yield* patternBoundNames(pat.leftOperand, declared: declared);
+      yield* patternBoundNames(pat.rightOperand, declared: declared);
+    case LogicalAndPattern pat:
+      yield* patternBoundNames(pat.leftOperand, declared: declared);
+      yield* patternBoundNames(pat.rightOperand, declared: declared);
+    case ObjectPattern pat:
+      yield* pat.fields.expand(
+        (f) => patternBoundNames(f.pattern, declared: declared),
+      );
+    case CastPattern pat:
+      yield* patternBoundNames(pat.pattern, declared: declared);
+    case NullCheckPattern pat:
+      yield* patternBoundNames(pat.pattern, declared: declared);
+    case NullAssertPattern pat:
+      yield* patternBoundNames(pat.pattern, declared: declared);
+    default:
+  }
+}
 
 TypeRef patternTypeBound(
   CompilerContext ctx,
@@ -40,25 +129,37 @@ TypeRef patternTypeBound(
         );
       }
 
-      for (final element in pat.elements) {
-        final elementType = patternTypeBound(
-          ctx,
-          element,
-          source: source,
-          bound: specifiedTypeArg,
-        );
-        if (specifiedTypeArg != null &&
-            !elementType.isAssignableTo(ctx, specifiedTypeArg)) {
-          throw CompileError(
-            'List pattern element type $elementType is not assignable to $specifiedTypeArg',
-            source,
+      var elementType = specifiedTypeArg ?? UnknownTypeRef.instance;
+      if (specifiedTypeArg == null) {
+        for (final element in pat.elements) {
+          TypeRef? constraint;
+          if (element is RestPatternElement) {
+            if (element.pattern != null) {
+              final rest = patternTypeBound(
+                ctx,
+                element.pattern!,
+                source: source,
+              );
+              final iterable = ctx.typeSystem.asInstanceOf(
+                rest,
+                ctx.types.bySpec(CoreTypes.iterable),
+              );
+              if (iterable != null &&
+                  interfaceArgumentsOf(iterable).isNotEmpty) {
+                constraint = interfaceArgumentsOf(iterable).first;
+              }
+            }
+          } else {
+            constraint = patternTypeBound(ctx, element, source: source);
+          }
+          if (constraint == null) continue;
+          elementType = ctx.typeSystem.greatestLowerBound(
+            elementType,
+            constraint,
           );
         }
       }
-
-      final result = CoreTypes.list
-          .ref(ctx)
-          .copyWith(specifiedTypeArgs: [?specifiedTypeArg]);
+      final result = CoreTypes.list.ref(ctx).copyWith(arguments: [elementType]);
       if (bound != null && !result.isAssignableTo(ctx, bound)) {
         throw CompileError(
           'List pattern type $result is not assignable to bound type $bound',
@@ -66,22 +167,49 @@ TypeRef patternTypeBound(
         );
       }
       return result;
+    case RestPatternElement(:final pattern):
+      return pattern == null
+          ? bound ?? UnknownTypeRef.instance
+          : patternTypeBound(ctx, pattern, source: source, bound: bound);
+    case MapPattern pat:
+      if (pat.typeArguments != null &&
+          pat.typeArguments!.arguments.length != 2) {
+        throw CompileError('Map patterns require two type arguments', source);
+      }
+      final explicit = mapPatternType(ctx, pat);
+      TypeRef valueType = pat.typeArguments == null
+          ? UnknownTypeRef.instance
+          : interfaceArgumentsOf(explicit)[1];
+      if (pat.typeArguments == null) {
+        for (final entry in pat.elements.whereType<MapPatternEntry>()) {
+          valueType = ctx.typeSystem.greatestLowerBound(
+            valueType,
+            patternTypeBound(ctx, entry.value, source: source),
+          );
+        }
+      }
+      return explicit.copyWith(
+        arguments: [
+          pat.typeArguments == null
+              ? UnknownTypeRef.instance
+              : interfaceArgumentsOf(explicit)[0],
+          valueType,
+        ],
+      );
     case RecordPattern pat:
-      final recordFields = <RecordParameterType>[];
-      var positionalFields = 0;
-      for (final field in pat.fields) {
-        recordFields.add(
-          RecordParameterType(
-            field.name?.name?.lexeme ?? '\$${positionalFields++}',
-            patternTypeBound(ctx, field.pattern, source: source),
-            field.name != null,
-          ),
-        );
+      final positional = <TypeRef>[];
+      final named = <String, TypeRef>{};
+      for (var i = 0; i < pat.fields.length; i++) {
+        final field = pat.fields[i];
+        final type = patternTypeBound(ctx, field.pattern, source: source);
+        if (field.name == null) {
+          positional.add(type);
+        } else {
+          named[field.effectiveName ?? '\$${i + 1}'] = type;
+        }
       }
 
-      final result = CoreTypes.record
-          .ref(ctx)
-          .copyWith(recordFields: recordFields);
+      final result = RecordTypeRef(positional, named);
 
       if (bound != null && !result.isAssignableTo(ctx, bound)) {
         throw CompileError(
@@ -93,7 +221,7 @@ TypeRef patternTypeBound(
     case DeclaredVariablePattern pat:
       return pat.type != null
           ? TypeRef.fromAnnotation(ctx, ctx.library, pat.type!)
-          : bound ?? CoreTypes.dynamic.ref(ctx);
+          : bound ?? UnknownTypeRef.instance;
     case AssignedVariablePattern pat:
       return IdentifierReference(
         null,
@@ -101,8 +229,23 @@ TypeRef patternTypeBound(
       ).resolveType(ctx, forSet: true, source: source);
     case ParenthesizedPattern pat:
       return patternTypeBound(ctx, pat.pattern, source: source, bound: bound);
+    case LogicalAndPattern pat:
+      return ctx.typeSystem.greatestLowerBound(
+        patternTypeBound(ctx, pat.leftOperand, source: source),
+        patternTypeBound(ctx, pat.rightOperand, source: source),
+      );
+    case NullAssertPattern pat:
+      return patternTypeBound(
+        ctx,
+        pat.pattern,
+        source: source,
+      ).withNullable(true);
+    case CastPattern():
+      return UnknownTypeRef.instance;
     case ObjectPattern pat:
-      final type = TypeRef.fromAnnotation(ctx, ctx.library, pat.type);
+      final type = bound == null
+          ? objectPatternContextType(ctx, pat.type)
+          : objectPatternType(ctx, pat.type, bound);
       if (bound != null && !type.isAssignableTo(ctx, bound)) {
         throw CompileError(
           'Object pattern type $type is not assignable to bound type $bound',
@@ -110,44 +253,10 @@ TypeRef patternTypeBound(
         );
       }
       return type;
-    case MapPattern pat:
-      TypeRef? keyType, valueType;
-      if (pat.typeArguments != null) {
-        if (pat.typeArguments!.arguments.length != 2) {
-          throw CompileError(
-            'Map pattern must have exactly two type arguments',
-            source,
-          );
-        }
-        keyType = TypeRef.fromAnnotation(
-          ctx,
-          ctx.library,
-          pat.typeArguments!.arguments[0],
-        );
-        valueType = TypeRef.fromAnnotation(
-          ctx,
-          ctx.library,
-          pat.typeArguments!.arguments[1],
-        );
-      }
-      final result = CoreTypes.map
-          .ref(ctx)
-          .copyWith(
-            specifiedTypeArgs: [
-              if (keyType != null && valueType != null) ...[keyType, valueType],
-            ],
-          );
-      if (bound != null && !result.isAssignableTo(ctx, bound)) {
-        throw CompileError(
-          'Map pattern type $result is not assignable to bound type $bound',
-          source,
-        );
-      }
-      return result;
     case WildcardPattern pat:
       final typeAnnotation = pat.type;
       if (typeAnnotation == null) {
-        return bound ?? CoreTypes.dynamic.ref(ctx);
+        return bound ?? UnknownTypeRef.instance;
       }
       final type = TypeRef.fromAnnotation(ctx, ctx.library, typeAnnotation);
       if (bound != null && !type.isAssignableTo(ctx, bound)) {
@@ -166,438 +275,182 @@ TypeRef patternTypeBound(
   }
 }
 
-/// Matches [guardedPattern]'s pattern against [V], binding any pattern
-/// variables, and applies the optional `when` guard with proper
-/// short-circuiting: the guard is only evaluated when the pattern matched, so
-/// pattern-bound variables are never used before the match succeeds (e.g. a
-/// promoted `int n` guard is not run against a non-int subject).
-Variable patternMatchAndBindGuarded(
-  CompilerContext ctx,
-  GuardedPattern guardedPattern,
-  Variable V, {
-  PatternBindContext patternContext = PatternBindContext.none,
-}) {
-  final matches = patternMatchAndBind(
-    ctx,
-    guardedPattern.pattern,
-    V,
-    patternContext: patternContext,
-  );
-  final guard = guardedPattern.whenClause;
-  if (guard == null) {
-    return matches;
-  }
-
-  // Evaluate the guard only when the pattern matched. Store the outcome in a
-  // result variable defaulting to false, so a non-match skips the guard ops.
-  final resultName = '#guard${ctx.out.length}';
-  ctx.setLocal(resultName, BuiltinValue(boolval: false).push(ctx));
-  final vRef = IdentifierReference(null, resultName);
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) => matches,
-    thenBranch: (ctx, rt) {
-      final guardResult = compileExpression(guard.expression, ctx);
-      vRef.setValue(ctx, guardResult);
-      return StatementInfo(-1);
-    },
-    source: guard,
-  );
-  return vRef.getValue(ctx).updated(ctx);
-}
-
-/// Reads [prop] from [V], evaluating to null when [V] is null instead of
-/// throwing. Used so structural pattern matching against a null subject (e.g.
-/// an out-of-range element of a shorter list) fails the match cleanly rather
-/// than crashing on a property access.
-Variable _nullSafeGetProperty(CompilerContext ctx, Variable V, String prop) {
-  V = V.boxIfNeeded(ctx);
-  var out = BuiltinValue().push(ctx).boxIfNeeded(ctx);
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) => checkNotNull(ctx, V),
-    thenBranch: (ctx, rt) {
-      final val = V.getProperty(ctx, prop).boxIfNeeded(ctx);
-      out = out.copyWith(
-        type: val.type.copyWith(nullable: true),
-        concreteTypes: [],
-      );
-      ctx.pushOp(
-        CopyValue.make(out.scopeFrameOffset, val.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      return StatementInfo(-1);
-    },
-  );
-  return out;
-}
-
-/// Returns the length of list [V], or -1 when [V] is null, as an unboxed int.
-/// Using -1 for null lets a length comparison (`==` or `>=`) fail the match
-/// without a null-comparison crash.
-Variable _listLengthOrNeg(CompilerContext ctx, Variable V) {
-  V = V.boxIfNeeded(ctx);
-  final out = BuiltinValue(intval: -1).push(ctx);
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) => checkNotNull(ctx, V),
-    thenBranch: (ctx, rt) {
-      final len = V.getProperty(ctx, 'length').unboxIfNeeded(ctx);
-      ctx.pushOp(
-        CopyValue.make(out.scopeFrameOffset, len.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      return StatementInfo(-1);
-    },
-  );
-  return out;
-}
-
 Variable patternMatchAndBind(
   CompilerContext ctx,
   ListPatternElement pattern,
   Variable V, {
   PatternBindContext patternContext = PatternBindContext.none,
+  PatternMatchContinuation? continuation,
+  PromotionSlot? sourceSlot,
 }) {
+  final result = _matchPattern(
+    ctx,
+    pattern,
+    V,
+    patternContext: patternContext,
+    continuation: continuation,
+    sourceSlot: sourceSlot,
+  );
+  if (continuation == null) return result;
+  continuation.requireMatch(result);
+  if (sourceSlot != null &&
+      sourceSlot.member != null &&
+      pattern is DartPattern) {
+    final binding = sourceSlot.local.binding;
+    if (binding != null &&
+        identical(ctx.lookupBinding(binding.name), binding) &&
+        binding.current.writeEpoch == sourceSlot.local.writeEpoch) {
+      promoteMember(
+        ctx,
+        binding.current,
+        sourceSlot.viaSuper ? 'super:${sourceSlot.member}' : sourceSlot.member!,
+        matchedPatternType(ctx, pattern, V.type),
+      );
+    }
+  }
+  return BuiltinValue(boolval: true).push(ctx);
+}
+
+Variable _matchPattern(
+  CompilerContext ctx,
+  ListPatternElement pattern,
+  Variable V, {
+  required PatternBindContext patternContext,
+  PatternMatchContinuation? continuation,
+  PromotionSlot? sourceSlot,
+}) {
+  final requireMatch = continuation?.requireMatch;
   switch (pattern) {
     case ConstantPattern pat:
-      final constant = compileExpression(pat.expression, ctx);
-      return V.invoke(ctx, '==', [constant]).result;
+      // The pattern's context type is the matched value's type — this is
+      // what lets `case .blue:` resolve the shorthand.
+      final constant = compileExpression(pat.expression, ctx, V.type);
+      if (constant.type.isSpec(CoreTypes.nullType)) {
+        return _nullPatternTest(ctx, V, pat, negated: false);
+      }
+      return CallResolver(ctx).invokeOperator(constant, '==', [V]).result;
     case RecordPattern pat:
+      if (requireMatch != null) {
+        final shape = recordPatternShape(ctx, pat);
+        requireMatch(
+          _typeTestType(
+            ctx,
+            shape,
+            V,
+            patternContext: patternContext,
+            source: pat,
+          ),
+        );
+        V = V.withType(
+          V.type is RecordTypeRef &&
+                  V.type
+                      .withNullable(false)
+                      .isAssignableTo(ctx, shape, forceAllowDynamic: false)
+              ? V.type.withNullable(false)
+              : shape,
+        );
+      }
       var positionalFields = 1;
       Variable? result;
       for (final field in pat.fields) {
         final fieldName = field.effectiveName ?? '\$${positionalFields++}';
-        // Null-safe field access so a record pattern matched against a null
-        // subject (e.g. an out-of-range list element) fails cleanly
         final fieldResult = patternMatchAndBind(
           ctx,
           field.pattern,
-          _nullSafeGetProperty(ctx, V, fieldName),
+          GetTarget.read(ctx, V, fieldName),
           patternContext: patternContext,
+          continuation: continuation,
         );
-        if (result == null) {
+        if (result == null || requireMatch != null) {
           result = fieldResult;
         } else {
-          result = result.invoke(ctx, '&&', [fieldResult]).result;
+          result = CallResolver(
+            ctx,
+          ).invokeOperator(result, '&&', [fieldResult]).result;
         }
       }
-      return result ??
-          (throw CompileError(
-            'Record pattern matching failed, no fields matched',
-            pattern,
-          ));
+      return result ?? BuiltinValue(boolval: true).push(ctx);
     case ListPattern pat:
-      // A list pattern with a rest element (`...` / `...rest`) matches lists of
-      // length >= (elements before + after the rest); a plain list pattern
-      // matches lists of exactly its length. Elements before the rest match
-      // from the start, elements after it from the end, and the rest binds the
-      // middle sublist. At most one rest element is allowed.
-      final elements = pat.elements;
-      final restIdx = elements.indexWhere((e) => e is RestPatternElement);
-      final hasRest = restIdx != -1;
-      if (hasRest &&
-          elements.skip(restIdx + 1).any((e) => e is RestPatternElement)) {
-        throw CompileError(
-          'A list pattern can have at most one rest element',
-          pattern,
-        );
-      }
-      final before = hasRest ? elements.sublist(0, restIdx) : elements;
-      final after = hasRest
-          ? elements.sublist(restIdx + 1)
-          : const <ListPatternElement>[];
-      final restPattern = hasRest
-          ? (elements[restIdx] as RestPatternElement).pattern
-          : null;
-      final minLen = before.length + after.length;
-
-      // Compute the length safely (-1 when the subject is null) so a null or
-      // wrong-length subject fails the match cleanly instead of throwing.
-      V = V.boxIfNeeded(ctx);
-      final length = _listLengthOrNeg(ctx, V);
-      final lengthOk =
-          (hasRest
-                  ? length.invoke(ctx, '>=', [
-                      BuiltinValue(intval: minLen).push(ctx),
-                    ])
-                  : length.invoke(ctx, '==', [
-                      BuiltinValue(intval: minLen).push(ctx),
-                    ]))
-              .result
-              .unboxIfNeeded(ctx);
-
-      // Result slots (default null) that survive to the matching below. The
-      // extraction is gated on the length matching, so indices are only read
-      // when the subject is non-null and long enough — never out of range.
-      final beforeSlots = [
-        for (var i = 0; i < before.length; i++)
-          BuiltinValue().push(ctx).boxIfNeeded(ctx),
-      ];
-      final afterSlots = [
-        for (var j = 0; j < after.length; j++)
-          BuiltinValue().push(ctx).boxIfNeeded(ctx),
-      ];
-      var restSlot = restPattern != null
-          ? BuiltinValue().push(ctx).boxIfNeeded(ctx)
-          : null;
-
-      Variable storeElement(Variable slot, Variable el) =>
-          _storeInto(ctx, slot, el);
-
-      macroBranch(
-        ctx,
-        null,
-        condition: (ctx) => lengthOk,
-        thenBranch: (ctx, rt) {
-          // Bind the rest sublist first, while V is still boxed (sublist is a
-          // method call and needs a boxed receiver).
-          if (restPattern != null) {
-            final start = BuiltinValue(intval: before.length).push(ctx);
-            final end = after.isEmpty
-                ? length
-                : length.invoke(ctx, '-', [
-                    BuiltinValue(intval: after.length).push(ctx),
-                  ]).result;
-            final sub = V
-                .invoke(ctx, 'sublist', [start, end])
-                .result
-                .boxIfNeeded(ctx);
-            restSlot = storeElement(restSlot!, sub);
-          }
-          // Unbox once so element access indexes a raw list without re-emitting
-          // an Unbox per element (which would double-unbox nested sublists).
-          final rawV = V.unboxIfNeeded(ctx);
-          for (var i = 0; i < before.length; i++) {
-            final el = IndexedReference(
-              rawV,
-              BuiltinValue(intval: i).push(ctx),
-            ).getValue(ctx).boxIfNeeded(ctx);
-            beforeSlots[i] = storeElement(beforeSlots[i], el);
-          }
-          for (var j = 0; j < after.length; j++) {
-            // index = length - (after.length - j), counting from the end
-            final idx = length.invoke(ctx, '-', [
-              BuiltinValue(intval: after.length - j).push(ctx),
-            ]).result;
-            final el = IndexedReference(
-              rawV,
-              idx,
-            ).getValue(ctx).boxIfNeeded(ctx);
-            afterSlots[j] = storeElement(afterSlots[j], el);
-          }
-          return StatementInfo(-1);
-        },
-      );
-
-      Variable result = lengthOk;
-      for (var i = 0; i < before.length; i++) {
-        final m = patternMatchAndBind(
-          ctx,
-          before[i],
-          beforeSlots[i],
-          patternContext: patternContext,
-        );
-        result = result.invoke(ctx, '&&', [m]).result;
-      }
-      for (var j = 0; j < after.length; j++) {
-        final m = patternMatchAndBind(
-          ctx,
-          after[j],
-          afterSlots[j],
-          patternContext: patternContext,
-        );
-        result = result.invoke(ctx, '&&', [m]).result;
-      }
-      if (restPattern != null) {
-        final m = patternMatchAndBind(
-          ctx,
-          restPattern,
-          restSlot!,
-          patternContext: patternContext,
-        );
-        result = result.invoke(ctx, '&&', [m]).result;
-      }
-      return result;
+      return _matchListPattern(ctx, pat, V, patternContext, continuation);
     case MapPattern pat:
-      // A map pattern matches when the subject is a Map that contains every
-      // listed key and each value sub-pattern matches the mapped value. A null
-      // or non-Map subject, or a missing key, fails the match cleanly. Key and
-      // value lookups are gated on the is-Map test so they never run against a
-      // non-map subject.
-      final entries = <MapPatternEntry>[
-        for (final el in pat.elements)
-          if (el is MapPatternEntry)
-            el
-          else
-            throw CompileError(
-              'Map patterns do not support rest elements',
-              pattern,
-            ),
-      ];
-      final mapType = CoreTypes.map.ref(ctx);
-      V = V.boxIfNeeded(ctx);
-      final isMap = _typeTestRef(ctx, mapType, V);
-      final probe = V.copyWith(
-        type: mapType.copyWith(boxed: true),
-        concreteTypes: const [],
-      );
-
-      // Surviving slots: whether each key is present, and the mapped value.
-      final presentSlots = [
-        for (var i = 0; i < entries.length; i++)
-          BuiltinValue(boolval: false).push(ctx),
-      ];
-      final valueSlots = [
-        for (var i = 0; i < entries.length; i++)
-          BuiltinValue().push(ctx).boxIfNeeded(ctx),
-      ];
-
-      macroBranch(
-        ctx,
-        null,
-        condition: (ctx) => isMap,
-        thenBranch: (ctx, rt) {
-          for (var i = 0; i < entries.length; i++) {
-            // Box the key once so both lookups reuse the same boxed slot; an
-            // invoke boxes its args in place, which would otherwise leave the
-            // second use double-boxing a stale reference.
-            final key = compileExpression(entries[i].key, ctx).boxIfNeeded(ctx);
-            final contains = probe
-                .invoke(ctx, 'containsKey', [key])
-                .result
-                .unboxIfNeeded(ctx);
-            ctx.pushOp(
-              CopyValue.make(
-                presentSlots[i].scopeFrameOffset,
-                contains.scopeFrameOffset,
-              ),
-              CopyValue.LEN,
-            );
-            final val = probe.invoke(ctx, '[]', [key]).result.boxIfNeeded(ctx);
-            valueSlots[i] = _storeInto(ctx, valueSlots[i], val);
-          }
-          return StatementInfo(-1);
-        },
-      );
-
-      Variable mapResult = isMap;
-      for (var i = 0; i < entries.length; i++) {
-        mapResult = mapResult.invoke(ctx, '&&', [presentSlots[i]]).result;
-        final m = patternMatchAndBind(
-          ctx,
-          entries[i].value,
-          valueSlots[i],
-          patternContext: patternContext,
-        );
-        mapResult = mapResult.invoke(ctx, '&&', [m]).result;
+      return _matchMapPattern(ctx, pat, V, patternContext, continuation);
+    case AssignedVariablePattern pat:
+      if (continuation != null) {
+        continuation.assignVariable(pat, V);
+      } else {
+        IdentifierReference(null, pat.name.lexeme).setValue(ctx, V, pat);
       }
-      return mapResult;
-    case ObjectPattern pat:
-      // An object pattern matches when the subject is an instance of the named
-      // type and every field sub-pattern matches the corresponding getter. The
-      // getter reads are gated on the type test so they never run against a
-      // wrong-typed or null subject.
-      final patType = TypeRef.fromAnnotation(ctx, ctx.library, pat.type);
-      V = V.boxIfNeeded(ctx);
-      final typeMatches = _typeTestRef(ctx, patType, V);
-      // Promote the subject to the pattern's type (safe inside the gate) so
-      // getters resolve statically rather than through dynamic dispatch.
-      final promoted = V.copyWith(
-        type: patType.copyWith(boxed: V.boxed),
-        concreteTypes: const [],
-      );
-
-      final fieldSlots = [
-        for (var i = 0; i < pat.fields.length; i++)
-          BuiltinValue().push(ctx).boxIfNeeded(ctx),
-      ];
-
-      macroBranch(
-        ctx,
-        null,
-        condition: (ctx) => typeMatches,
-        thenBranch: (ctx, rt) {
-          for (var i = 0; i < pat.fields.length; i++) {
-            final getterName =
-                pat.fields[i].effectiveName ??
-                (throw CompileError(
-                  'Object pattern fields must be named',
-                  pattern,
-                ));
-            final val = promoted.getProperty(ctx, getterName).boxIfNeeded(ctx);
-            fieldSlots[i] = _storeInto(ctx, fieldSlots[i], val);
-          }
-          return StatementInfo(-1);
-        },
-      );
-
-      Variable objResult = typeMatches;
-      for (var i = 0; i < pat.fields.length; i++) {
-        final m = patternMatchAndBind(
-          ctx,
-          pat.fields[i].pattern,
-          fieldSlots[i],
-          patternContext: patternContext,
-        );
-        objResult = objResult.invoke(ctx, '&&', [m]).result;
-      }
-      return objResult;
+      return BuiltinValue(boolval: true).push(ctx);
     case VariablePattern pat:
       final variableName = pat.name.lexeme;
       final declare =
-          patternContext == PatternBindContext.declare ||
-          patternContext == PatternBindContext.declareFinal ||
+          patternContext.declares ||
           (patternContext == PatternBindContext.matching &&
               pat is DeclaredVariablePattern);
-      if (declare && ctx.locals.last.containsKey(variableName)) {
+      if (declare &&
+          variableName != '_' &&
+          ctx.locals.last.containsKey(variableName)) {
         throw CompileError(
           'Cannot declare variable $variableName'
           ' multiple times in the same scope',
         );
       }
       final isFinal =
-          patternContext == PatternBindContext.declareFinal ||
+          patternContext.isFinal ||
           (pat is DeclaredVariablePattern &&
               pat.keyword != null &&
               pat.keyword!.keyword == Keyword.FINAL);
-      // A typed variable pattern (e.g. `int n`) binds the variable at the
-      // pattern's declared type, promoting it past the subject's static type
-      // so that e.g. `if (o case int n) n + 1` works. The runtime type test
-      // below guarantees the value matches that type.
-      final declaredType = (pat is DeclaredVariablePattern && pat.type != null)
+      // A `_` pattern variable is a wildcard: it matches but binds nothing.
+      final bindsVariable = variableName != '_';
+      final bindingType = pat is DeclaredVariablePattern && pat.type != null
           ? TypeRef.fromAnnotation(ctx, ctx.library, pat.type!)
-          : null;
-      // If the variable is already in scope, we need to copy it to a new stack slot
-      if (V.name != null) {
-        if (!(V.type.isUnboxedAcrossFunctionBoundaries)) {
-          V = V.boxIfNeeded(ctx);
-        }
-        final boundType = (declaredType ?? V.type).copyWith(boxed: V.boxed);
-        // The new slot is a copy of V, so it shares V's representation.
-        var v = Variable.alloc(
+          : V.type;
+      if (Abi.unboxedAcrossCalls(bindingType).isBoxed) {
+        V = V.boxIfNeeded(ctx);
+      }
+      // A callable object may first become a function through the implicit
+      // `.call` tear-off. Testing the original object would reject it.
+      final needsCallTearOff =
+          patternContext.usesAssignmentContext &&
+          bindingType.isFunctionLike &&
+          V.type.assignmentConversionTo(ctx, bindingType) ==
+              AssignmentConversion.invalid;
+      if (pat is DeclaredVariablePattern &&
+          pat.type != null &&
+          requireMatch != null &&
+          !needsCallTearOff) {
+        requireMatch(_typeTest(ctx, pat.type, V));
+        V = V.withType(matchedPatternType(ctx, pat, V.type));
+      }
+      if (patternContext != PatternBindContext.matching) {
+        V = convertForAssignment(
           ctx,
-          boundType,
-          boxed: V.boxed,
+          V,
+          bindingType,
+          representation: Abi.storageSlot(bindingType).bank,
+          source: pat,
+        );
+      }
+      final currentType =
+          bindingType.nullable && !V.type.hasNullableRepresentation
+          ? bindingType.withNullable(false)
+          : bindingType;
+      final v = Variable.ssa(
+        ctx,
+        Assign(ctx.svar(variableName), V.ssa),
+        currentType,
+        rep: V.rep,
+      );
+      if (bindsVariable) {
+        final binding = ctx.setLocal(
+          variableName,
+          v,
+          declaredType: bindingType,
           isFinal: isFinal,
         );
-        ctx.pushOp(PushNull.make(), PushNull.LEN);
-        ctx.pushOp(
-          CopyValue.make(v.scopeFrameOffset, V.scopeFrameOffset),
-          CopyValue.LEN,
-        );
-        ctx.setLocal(variableName, v);
-      } else {
-        ctx.setLocal(
-          variableName,
-          V.copyWith(
-            type: (declaredType ?? V.type).copyWith(boxed: V.boxed),
-            isFinal: isFinal,
-          ),
-        );
+        if (continuation?.deferCaptures != true) {
+          binding.captureBinding(ctx, pat);
+        }
       }
 
       if (pat is DeclaredVariablePattern) {
@@ -605,26 +458,134 @@ Variable patternMatchAndBind(
       }
 
       return BuiltinValue(boolval: true).push(ctx);
+    case LogicalOrPattern pat:
+      if (continuation != null) {
+        return continuation.matchOr(pat, V, patternContext, sourceSlot);
+      }
+      final alternativeContext = patternContext == PatternBindContext.matching
+          ? PatternBindContext.none
+          : patternContext;
+      final left = patternMatchAndBind(
+        ctx,
+        pat.leftOperand,
+        V,
+        patternContext: alternativeContext,
+      );
+      final right = patternMatchAndBind(
+        ctx,
+        pat.rightOperand,
+        V,
+        patternContext: alternativeContext,
+      );
+      return CallResolver(ctx).invokeOperator(left, '||', [right]).result;
+    case LogicalAndPattern pat:
+      final left = patternMatchAndBind(
+        ctx,
+        pat.leftOperand,
+        V,
+        patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
+      );
+      final right = patternMatchAndBind(
+        ctx,
+        pat.rightOperand,
+        requireMatch == null
+            ? V
+            : V.withType(matchedPatternType(ctx, pat.leftOperand, V.type)),
+        patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
+      );
+      if (requireMatch != null) return right;
+      return CallResolver(ctx).invokeOperator(left, '&&', [right]).result;
+    case ObjectPattern pat:
+      final matchedType = objectPatternType(ctx, pat.type, V.type);
+      var result = _typeTestType(
+        ctx,
+        matchedType,
+        V,
+        patternContext: patternContext,
+        source: pat,
+      );
+      requireMatch?.call(result);
+      // A tested interface can expose getters absent from the original
+      // static class, even when neither type is a subtype of the other.
+      final matchedValue = V.copyWith(type: matchedType);
+      for (final field in pat.fields) {
+        // `(:var x)` shorthand: the getter name is the pattern's own name.
+        final propName =
+            field.name?.name?.lexeme ?? _shorthandPatternName(field.pattern);
+        if (propName == null) {
+          throw CompileError('Object pattern field requires a name', field);
+        }
+        final fieldSlot =
+            sourceSlot != null &&
+                isPromotableMember(ctx, matchedType, propName, field)
+            ? (
+                local: sourceSlot.local,
+                member: sourceSlot.member == null
+                    ? propName
+                    : '${sourceSlot.member}.$propName',
+                viaSuper: sourceSlot.viaSuper,
+              )
+            : null;
+        var fieldValue = GetTarget.read(ctx, matchedValue, propName);
+        if (fieldValue.type.isSpec(CoreTypes.never) &&
+            !fieldValue.type.nullable) {
+          requireMatch?.call(fieldValue);
+        }
+        final fieldBinding = fieldSlot?.local.binding;
+        if (fieldSlot != null &&
+            fieldBinding != null &&
+            identical(ctx.lookupBinding(fieldBinding.name), fieldBinding) &&
+            fieldBinding.current.writeEpoch == fieldSlot.local.writeEpoch) {
+          final key = fieldSlot.viaSuper
+              ? 'super:${fieldSlot.member}'
+              : fieldSlot.member;
+          final promoted = fieldBinding.current.facts.promotedMembers?[key];
+          if (promoted != null) fieldValue = fieldValue.withType(promoted);
+        }
+        final fieldResult = patternMatchAndBind(
+          ctx,
+          field.pattern,
+          fieldValue,
+          patternContext: patternContext,
+          continuation: continuation,
+          sourceSlot: fieldSlot,
+        );
+        result = requireMatch != null
+            ? fieldResult
+            : CallResolver(
+                ctx,
+              ).invokeOperator(result, '&&', [fieldResult]).result;
+      }
+      return result;
+    case CastPattern pat:
+      final slot = TypeRef.fromAnnotation(ctx, ctx.library, pat.type);
+      // AssertType needs an object operand; box into a fresh slot.
+      final boxed = V.boxed ? V : V.boxIntoFreshSlot(ctx);
+      compileTypeAssertion(ctx, boxed, slot, source: pat);
+      return patternMatchAndBind(
+        ctx,
+        pat.pattern,
+        boxed.copyWith(type: slot),
+        patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
+      );
     case RelationalPattern pat:
-      final operand = compileExpression(pat.operand, ctx);
+      final operand = compileExpression(pat.operand, ctx, V.type);
       final operator =
           binaryOpMap[pat.operator.type] ??
           (throw CompileError(
             'Unknown relational operator ${pat.operator.type}',
           ));
-      // Compare on a copy of the subject: the intrinsic numeric comparison
-      // unboxes its receiver slot in place, which would corrupt the shared
-      // subject's representation for the following cases.
-      final copySlot = BuiltinValue().push(ctx);
-      ctx.pushOp(
-        CopyValue.make(copySlot.scopeFrameOffset, V.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      final copy = copySlot.copyWith(
-        type: V.type,
-        concreteTypes: V.concreteTypes,
-      );
-      return copy.invoke(ctx, operator, [operand]).result;
+      if ((operator == '==' || operator == '!=') &&
+          operand.type.isSpec(CoreTypes.nullType)) {
+        return _nullPatternTest(ctx, V, pat, negated: operator == '!=');
+      }
+      return CallResolver(ctx).invokeOperator(V, operator, [operand]).result;
     case WildcardPattern pat:
       return _typeTest(ctx, pat.type, V);
     case ParenthesizedPattern pat:
@@ -633,133 +594,320 @@ Variable patternMatchAndBind(
         pat.pattern,
         V,
         patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
       );
-    case LogicalAndPattern pat:
-      return _matchLogicalPattern(
+    case NullCheckPattern pat:
+      final nonNull = _nullPatternTest(ctx, V, pat, negated: true);
+      requireMatch?.call(nonNull);
+      final matched = patternMatchAndBind(
         ctx,
-        pat.leftOperand,
-        pat.rightOperand,
-        isAnd: true,
-        V: V,
+        pat.pattern,
+        V.copyWith(type: V.type.withNullable(false)),
         patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
       );
-    case LogicalOrPattern pat:
-      return _matchLogicalPattern(
+      if (requireMatch != null) return matched;
+      return CallResolver(ctx).invokeOperator(nonNull, '&&', [matched]).result;
+    case NullAssertPattern pat:
+      if (V.type.hasNullableRepresentation) {
+        final boxed = V.boxed ? V : V.boxIntoFreshSlot(ctx);
+        ctx.pushOp(
+          AssertType(
+            boxed.ssa,
+            ctx.runtimeTypes.idOf(CoreTypes.object.ref(ctx)),
+          ),
+        );
+      }
+      return patternMatchAndBind(
         ctx,
-        pat.leftOperand,
-        pat.rightOperand,
-        isAnd: false,
-        V: V,
+        pat.pattern,
+        V.withType(V.type.withNullable(false)),
         patternContext: patternContext,
+        continuation: continuation,
+        sourceSlot: sourceSlot,
       );
     default:
       throw CompileError('Unsupported pattern type: ${pattern.runtimeType}');
   }
 }
 
-/// Matches a logical pattern (`p1 && p2` / `p1 || p2`) against [V] with
-/// short-circuit semantics: for `&&` the right pattern is only tried when
-/// the left matched, for `||` only when it failed.
-Variable _matchLogicalPattern(
+Variable _matchListPattern(
   CompilerContext ctx,
-  DartPattern left,
-  DartPattern right, {
-  required bool isAnd,
-  required Variable V,
-  required PatternBindContext patternContext,
-}) {
-  final L = patternMatchAndBind(
+  ListPattern pattern,
+  Variable value,
+  PatternBindContext patternContext,
+  PatternMatchContinuation? continuation,
+) {
+  final requiredContext =
+      patternContext.usesAssignmentContext &&
+          value.type.isSpec(CoreTypes.dynamic)
+      ? ctx.typeSystem.closeSchemaHoles(patternTypeBound(ctx, pattern))
+      : value.type;
+  final listType = listPatternType(ctx, pattern, requiredContext);
+  final typeTest = _typeTestType(
     ctx,
-    left,
-    V,
+    listType,
+    value,
     patternContext: patternContext,
-  ).boxIfNeeded(ctx);
-  final outVar = BuiltinValue().push(ctx);
-  ctx.pushOp(
-    CopyValue.make(outVar.scopeFrameOffset, L.scopeFrameOffset),
-    CopyValue.LEN,
+    source: pattern,
   );
-  macroBranch(
-    ctx,
-    null,
-    condition: (ctx) {
-      final trigger = BuiltinValue(boolval: isAnd).push(ctx).boxIfNeeded(ctx);
-      ctx.pushOp(
-        CheckEq.make(L.scopeFrameOffset, trigger.scopeFrameOffset),
-        CheckEq.LEN,
-      );
-      ctx.pushOp(PushReturnValue.make(), PushReturnValue.LEN);
-      return Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
-    },
-    thenBranch: (ctx, rt) {
-      final R = patternMatchAndBind(
-        ctx,
-        right,
-        V,
-        patternContext: patternContext,
-      ).boxIfNeeded(ctx);
-      ctx.pushOp(
-        CopyValue.make(outVar.scopeFrameOffset, R.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      return StatementInfo(-1);
-    },
+  continuation?.requireMatch(typeTest);
+  final matchedType = matchedPatternType(ctx, pattern, value.type);
+  value = value.withType(
+    matchedType.isAssignableTo(ctx, listType, forceAllowDynamic: false)
+        ? matchedType
+        : listType,
   );
-  return outVar.copyWith(type: CoreTypes.bool.ref(ctx).copyWith(boxed: true));
-}
-
-Variable _typeTest(CompilerContext ctx, TypeAnnotation? patType, Variable V) {
-  final slot = patType != null
-      ? TypeRef.fromAnnotation(ctx, ctx.library, patType)
-      : CoreTypes.dynamic.ref(ctx);
-  return _typeTestRef(ctx, slot, V);
-}
-
-/// Emits a runtime `is [slot]` test on [V], collapsing to a constant `true`
-/// when the static type already guarantees the match. The test is null-safe: a
-/// null subject matches only when [slot] is nullable, and the `IsType` op —
-/// which requires a `$Value` — is guarded so a raw or boxed null (e.g. an
-/// absent map key) yields a clean boolean instead of a cast error.
-Variable _typeTestRef(CompilerContext ctx, TypeRef slot, Variable V) {
-  V.inferType(ctx, slot);
-  if (V.type.isAssignableTo(ctx, slot, forceAllowDynamic: false)) {
-    return BuiltinValue(boolval: true).push(ctx);
+  final restIndex = pattern.elements.indexWhere((e) => e is RestPatternElement);
+  if (restIndex >= 0 &&
+      pattern.elements
+          .skip(restIndex + 1)
+          .any((e) => e is RestPatternElement)) {
+    throw CompileError(
+      'List patterns may contain only one rest element',
+      pattern,
+    );
   }
+  final fixedCount = pattern.elements.length - (restIndex < 0 ? 0 : 1);
+  final tailCount = restIndex < 0 ? 0 : fixedCount - restIndex;
+  Variable? length;
+  if (restIndex < 0 || fixedCount > 0) {
+    length = GetTarget.read(ctx, value, 'length');
+    continuation?.requireMatch(
+      CallResolver(ctx).invokeOperator(length, restIndex < 0 ? '==' : '>=', [
+        BuiltinValue(intval: fixedCount).push(ctx),
+      ]).result,
+    );
+  }
+  Variable? result;
+  for (var i = 0; i < pattern.elements.length; i++) {
+    final element = pattern.elements[i];
+    ListPatternElement inner = element;
+    Variable input;
+    if (element is RestPatternElement) {
+      final rest = element.pattern;
+      if (rest == null || rest is WildcardPattern && rest.type == null) {
+        continue;
+      }
+      inner = rest;
+      input = CallResolver(ctx).invokeOperator(value, 'sublist', [
+        BuiltinValue(intval: restIndex).push(ctx),
+        if (tailCount > 0)
+          CallResolver(ctx).invokeOperator(length!, '-', [
+            BuiltinValue(intval: tailCount).push(ctx),
+          ]).result,
+      ]).result;
+    } else {
+      if (element is WildcardPattern && element.type == null) continue;
+      final index = restIndex >= 0 && i > restIndex
+          ? CallResolver(ctx).invokeOperator(length!, '-', [
+              BuiltinValue(intval: pattern.elements.length - i).push(ctx),
+            ]).result
+          : BuiltinValue(intval: i).push(ctx);
+      input = IndexedReference(value, index).getValue(ctx);
+    }
+    final matched = patternMatchAndBind(
+      ctx,
+      inner,
+      input,
+      patternContext: patternContext,
+      continuation: continuation,
+    );
+    result = result == null || continuation != null
+        ? matched
+        : CallResolver(ctx).invokeOperator(result, '&&', [matched]).result;
+  }
+  return result ?? BuiltinValue(boolval: true).push(ctx);
+}
 
-  V = V.boxIfNeeded(ctx);
-  final result = BuiltinValue(boolval: slot.nullable).push(ctx);
-  macroBranch(
+Variable _matchMapPattern(
+  CompilerContext ctx,
+  MapPattern pattern,
+  Variable subject,
+  PatternBindContext patternContext,
+  PatternMatchContinuation? continuation,
+) {
+  if (pattern.elements.isEmpty ||
+      pattern.elements.any((entry) => entry is! MapPatternEntry)) {
+    throw CompileError('Map patterns require key/value entries', pattern);
+  }
+  final requiredContext =
+      patternContext.usesAssignmentContext &&
+          subject.type.isSpec(CoreTypes.dynamic)
+      ? ctx.typeSystem.closeSchemaHoles(patternTypeBound(ctx, pattern))
+      : subject.type;
+  final mapType = mapPatternType(ctx, pattern, requiredContext);
+  var result = _typeTestType(
     ctx,
-    null,
-    condition: (ctx) => checkNotNull(ctx, V),
-    thenBranch: (ctx, rt) {
-      ctx.pushOp(
-        IsType.make(V.scopeFrameOffset, ctx.typeRefIndexMap[slot]!, false),
-        IsType.length,
-      );
-      final isType = Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
-      ctx.pushOp(
-        CopyValue.make(result.scopeFrameOffset, isType.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-      return StatementInfo(-1);
-    },
+    mapType,
+    subject,
+    patternContext: patternContext,
+    source: pattern,
   );
+  continuation?.requireMatch(result);
+  final map = subject.withType(mapType);
+  final arguments = interfaceArgumentsOf(mapType);
+  final valueType = arguments[1];
+  final knownNullable =
+      valueType.hasNullableRepresentation ||
+      valueType.isSpec(CoreTypes.voidType);
+  final nonNullable =
+      !knownNullable &&
+      valueType.isAssignableTo(
+        ctx,
+        CoreTypes.object.ref(ctx),
+        forceAllowDynamic: false,
+      );
+  // A free type parameter can be nullable at runtime. Share its test across
+  // entries; ordinary nullable and nonnullable values need no such test.
+  final nullAllowed = knownNullable || nonNullable
+      ? null
+      : _typeTestType(ctx, valueType, BuiltinValue().push(ctx));
+  for (final entry in pattern.elements.cast<MapPatternEntry>()) {
+    final key = compileExpression(entry.key, ctx, arguments[0]);
+    final value = IndexedReference(map, key).getValue(ctx);
+    final present = _mapEntryPresent(
+      ctx,
+      map,
+      key,
+      value,
+      nonNullable,
+      nullAllowed,
+    );
+    continuation?.requireMatch(present);
+    final matched = patternMatchAndBind(
+      ctx,
+      entry.value,
+      value.withType(valueType),
+      patternContext: patternContext,
+      continuation: continuation,
+    );
+    result = continuation != null
+        ? matched
+        : CallResolver(ctx).invokeOperator(present, '&&', [matched]).result;
+  }
   return result;
 }
 
-/// Copies [val] into the pre-allocated surviving [slot], preserving val's
-/// (nullable) type so a nested sub-pattern keeps a precise element type rather
-/// than falling back to a dynamic dispatch. Used to hoist values extracted
-/// inside a gated branch out to slots that outlive the branch's alloc scope.
-Variable _storeInto(CompilerContext ctx, Variable slot, Variable val) {
-  final out = slot.copyWith(
-    type: val.type.copyWith(nullable: true),
-    concreteTypes: const [],
+Variable _mapEntryPresent(
+  CompilerContext ctx,
+  Variable map,
+  Variable key,
+  Variable value,
+  bool nonNullable,
+  Variable? nullAllowed,
+) {
+  final nonNull = compileNonNullCondition(ctx, value);
+  if (nonNullable) return nonNull;
+  final result = ctx.svar('map_key_present');
+  StatementInfo contains(CompilerContext ctx, TypeRef? _) {
+    CallResolver(ctx)
+        .invokeOperator(map, 'containsKey', [key])
+        .result
+        .toRep(ctx, ValueRep.bool, into: result);
+    return StatementInfo();
+  }
+
+  macroBranch(
+    ctx,
+    null,
+    condition: (_) => nonNull,
+    thenBranch: (ctx, _) {
+      BuiltinValue(boolval: true).push(ctx, result);
+      return StatementInfo();
+    },
+    elseBranch: (ctx, _) {
+      if (nullAllowed == null) return contains(ctx, null);
+      return macroBranch(
+        ctx,
+        null,
+        condition: (_) => nullAllowed,
+        thenBranch: contains,
+        elseBranch: (ctx, _) {
+          BuiltinValue(boolval: false).push(ctx, result);
+          return StatementInfo();
+        },
+      );
+    },
   );
-  ctx.pushOp(
-    CopyValue.make(out.scopeFrameOffset, val.scopeFrameOffset),
-    CopyValue.LEN,
+  return Variable.of(ctx, result, CoreTypes.bool.ref(ctx), rep: ValueRep.bool);
+}
+
+String? _shorthandPatternName(DartPattern pattern) => switch (pattern) {
+  VariablePattern(:final name) => name.lexeme,
+  NullCheckPattern(:final pattern) ||
+  NullAssertPattern(:final pattern) ||
+  ParenthesizedPattern(:final pattern) => _shorthandPatternName(pattern),
+  _ => null,
+};
+
+Variable _typeTest(
+  CompilerContext ctx,
+  TypeAnnotation? patType,
+  Variable V, {
+  PatternBindContext patternContext = PatternBindContext.matching,
+}) {
+  if (patType == null) return BuiltinValue(boolval: true).push(ctx);
+  final slot = TypeRef.fromAnnotation(ctx, ctx.library, patType);
+  V.inferType(ctx, slot);
+  return _typeTestType(
+    ctx,
+    slot,
+    V,
+    patternContext: patternContext,
+    source: patType,
   );
-  return out;
+}
+
+Variable _typeTestType(
+  CompilerContext ctx,
+  TypeRef slot,
+  Variable V, {
+  PatternBindContext patternContext = PatternBindContext.matching,
+  AstNode? source,
+}) {
+  final runtimeType = V.type.erasedExtensionType;
+  final runtimeSlot = slot.erasedExtensionType;
+  if (runtimeType.isAssignableTo(ctx, runtimeSlot, forceAllowDynamic: false)) {
+    return BuiltinValue(boolval: true).push(ctx);
+  }
+
+  if (!patternContext.usesAssignmentContext &&
+      ctx.soundFlowAnalysis(source) &&
+      ((runtimeType.isSpec(CoreTypes.nullType) &&
+              !runtimeSlot.hasNullableRepresentation) ||
+          (runtimeSlot.isSpec(CoreTypes.nullType) &&
+              !runtimeType.hasNullableRepresentation))) {
+    return BuiltinValue(boolval: false).push(ctx);
+  }
+
+  // IsType takes an object operand; box into a fresh slot so V's own SSA
+  // keeps its (possibly unboxed) representation for other uses.
+  final operand = V.boxed ? V : V.boxIntoFreshSlot(ctx);
+  if (patternContext.usesAssignmentContext) {
+    compileTypeAssertion(ctx, operand, slot);
+    return BuiltinValue(boolval: true).push(ctx);
+  }
+  return compileTypeTest(ctx, operand, slot);
+}
+
+Variable _nullPatternTest(
+  CompilerContext ctx,
+  Variable value,
+  DartPattern source, {
+  required bool negated,
+}) {
+  if (ctx.soundFlowAnalysis(source)) {
+    if (value.type.isSpec(CoreTypes.nullType)) {
+      return BuiltinValue(boolval: !negated).push(ctx);
+    }
+    if (!value.type.hasNullableRepresentation) {
+      return BuiltinValue(boolval: negated).push(ctx);
+    }
+  }
+  return negated
+      ? compileNonNullCondition(ctx, value)
+      : compileNullCondition(ctx, value);
 }

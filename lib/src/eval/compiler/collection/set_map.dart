@@ -1,535 +1,430 @@
+import 'package:dart_eval/src/eval/compiler/collection/for.dart';
+import 'package:dart_eval/src/eval/compiler/collection/if.dart';
+import 'package:dart_eval/src/eval/compiler/collection/spread.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/invoke.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/null_check.dart';
-import 'package:dart_eval/src/eval/compiler/macros/branch.dart';
-import 'package:dart_eval/src/eval/compiler/macros/loop.dart';
-import 'package:dart_eval/src/eval/compiler/reference.dart';
-import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
-import 'package:dart_eval/src/eval/compiler/statement/variable_declaration.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/const.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/context_type.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/conversion.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/global.dart';
+import 'package:dart_eval/src/eval/compiler/backend/representation.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
-import 'package:dart_eval/src/eval/compiler/util.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/src/eval/ir/collection.dart';
+import '../values/value_rep.dart';
+import '../variable/value_facts.dart';
+import 'element_result.dart';
+import 'null_aware.dart';
 
-const _boxSetOrMapElements = true;
-
-Variable compileSetOrMapLiteral(SetOrMapLiteral l, CompilerContext ctx) {
-  TypeRef? specifiedKeyType, specifiedValueType;
-  final typeArgs = l.typeArguments;
-  if (typeArgs != null) {
-    specifiedKeyType = TypeRef.fromAnnotation(
-      ctx,
-      ctx.library,
-      typeArgs.arguments[0],
-    );
-    if (typeArgs.arguments.length > 1) {
-      specifiedValueType = TypeRef.fromAnnotation(
-        ctx,
-        ctx.library,
-        typeArgs.arguments[1],
-      );
+/// Compiles `{...}` into a Set or Map literal. [bound] is the context type
+/// (e.g. a declared field or parameter type): in Dart it drives literal
+/// inference, so `_m = {}` in a `Map<String, int>` slot infers
+/// `Map<String, int>` rather than `Map<dynamic, dynamic>`.
+Variable compileSetOrMapLiteral(
+  SetOrMapLiteral literal,
+  CompilerContext ctx, [
+  TypeRef? bound,
+]) {
+  final annotations = literal.typeArguments?.arguments;
+  if (literal.isConst && annotations == null && bound != null) {
+    bound = ctx.typeSystem.constantContextType(bound);
+  }
+  final resolvedBound = bound == null
+      ? null
+      : inferContextType(ctx, CoreTypes.map.ref(ctx), bound);
+  final hasMapContext =
+      resolvedBound != null &&
+      sameDeclaration(resolvedBound, CoreTypes.map.ref(ctx));
+  final iterableBound = resolvedBound == null
+      ? null
+      : ctx.typeSystem.asInstanceOf(
+          resolvedBound,
+          ctx.types.bySpec(CoreTypes.iterable),
+        );
+  TypeRef? boundKey, boundValue;
+  if (resolvedBound != null) {
+    final boundArgs = interfaceArgumentsOf(resolvedBound);
+    // Schema holes and inference variables don't constrain the literal's own
+    // shape — unification binds them afterwards. A bare type parameter is
+    // likewise an inference target: `const {1: 10}` under `Map<K, V>`
+    // produces `Map<int, int>` and binds `K`, `V`.
+    // Empty literals retain declared parameters because they have no upward
+    // evidence; call-site inference variables still provide no constraint.
+    TypeRef? constrains(TypeRef type) =>
+        type is UnknownTypeRef ||
+            type.hasInferenceVariables ||
+            (type.isTypeParameter && literal.elements.isNotEmpty)
+        ? null
+        : type;
+    if (hasMapContext && boundArgs.length == 2) {
+      boundKey = constrains(boundArgs[0]);
+      boundValue = constrains(boundArgs[1]);
+    } else if (hasMapContext && boundArgs.isEmpty) {
+      // A raw Map context supplies dynamic for both type arguments.
+      boundKey = boundValue = CoreTypes.dynamic.ref(ctx);
+    } else if (iterableBound != null &&
+        interfaceArgumentsOf(iterableBound).length == 1) {
+      boundKey = constrains(interfaceArgumentsOf(iterableBound).first);
     }
   }
-
-  final elements = l.elements;
-
-  // Determine whether this literal is a Set or a Map: explicit type arguments
-  // win, otherwise scan the elements for an entry or expression. If only
-  // spreads exist at the top level, infer from the static type of the first
-  // spread's expression (compiled once here and reused when its element is
-  // reached).
-  bool? isMap;
-  if (typeArgs != null) {
-    isMap = typeArgs.arguments.length > 1;
-  } else {
-    isMap = _staticKindOf(elements);
-  }
-
-  final precompiledSpreads = <SpreadElement, Variable>{};
-  if (isMap == null) {
-    final firstSpread = elements.whereType<SpreadElement>().firstOrNull;
-    if (firstSpread != null) {
-      final src = compileExpression(firstSpread.expression, ctx);
-      precompiledSpreads[firstSpread] = src;
-      isMap = src.type
-          .resolveTypeChain(ctx)
+  final explicitKey = annotations == null
+      ? boundKey
+      : TypeRef.fromAnnotation(ctx, ctx.library, annotations.first);
+  final explicitValue = annotations != null && annotations.length >= 2
+      ? TypeRef.fromAnnotation(ctx, ctx.library, annotations[1])
+      : annotations == null
+      ? boundValue
+      : null;
+  // The literal's kind comes from its leaf elements in document order:
+  // a `key: value` leaf makes it a Map, an expression leaf a Set, and a
+  // literal of only spreads uses static Map evidence when available.
+  final leaves = [
+    for (final element in literal.elements) ..._leavesOf(element),
+  ];
+  final hasEntryLeaf = leaves.any((element) => element is MapLiteralEntry);
+  final hasExprLeaf = leaves.any(
+    (element) => element is Expression || element is NullAwareElement,
+  );
+  final firstSpreadElement = leaves.whereType<SpreadElement>().firstOrNull;
+  final needsSpreadInference =
+      annotations == null &&
+      !hasEntryLeaf &&
+      !hasExprLeaf &&
+      !hasMapContext &&
+      iterableBound == null &&
+      firstSpreadElement != null;
+  final hasMapSpread =
+      needsSpreadInference &&
+      leaves.whereType<SpreadElement>().any(
+        (spread) => _hasMapSpreadType(ctx, literal, spread),
+      );
+  final inferFromSpread = needsSpreadInference && !hasMapSpread;
+  var isMap =
+      explicitValue != null ||
+      (annotations == null &&
+          (literal.elements.isEmpty
+              // An Iterable context selects a Set for a bare `{}`.
+              ? iterableBound == null
+              : hasEntryLeaf ||
+                    hasMapSpread ||
+                    (!hasExprLeaf && hasMapContext)));
+  final keyTypes = <TypeRef>{};
+  final valueTypes = <TypeRef>{};
+  final target = ctx.svar(isMap ? 'map' : 'set');
+  final collectionType = (isMap ? CoreTypes.map : CoreTypes.set).ref(ctx);
+  final exactCollectionType = collectionType.copyWith(
+    arguments: [
+      explicitKey ?? UnknownTypeRef.instance,
+      if (isMap) explicitValue ?? UnknownTypeRef.instance,
+    ],
+  );
+  // Keep the allocation before any guards. Its kind is finalized when the
+  // first spread compiles in its own branch, without evaluating it early.
+  final allocationCode = ctx.blockCode;
+  final allocationIndex = allocationCode.length;
+  var collection = Variable.ssa(
+    ctx,
+    isMap
+        ? NewMap(target, constBacking: literal.isConst)
+        : NewSet(target, constBacking: literal.isConst),
+    exactCollectionType,
+    rep: isMap ? ValueRep.nativeMap : ValueRep.nativeSet,
+    facts: ValueFacts(exact: exactCollectionType),
+  );
+  CollectionElementResult compileElement(CollectionElement element) {
+    if (element is IfElement) {
+      return compileIfElement(element, ctx, compileElement);
+    }
+    if (element is ForElement) {
+      return compileForElement(element, ctx, compileElement);
+    }
+    Variable? source;
+    if (inferFromSpread && identical(element, firstSpreadElement)) {
+      source = compileExpression(firstSpreadElement.expression, ctx);
+      isMap = source.type
+          .withNullable(false)
           .isAssignableTo(
             ctx,
             CoreTypes.map.ref(ctx),
             forceAllowDynamic: false,
           );
-    }
-  }
-  // An empty untyped literal is a Map in Dart
-  isMap ??= true;
-
-  final collectionKeyType =
-      (_boxSetOrMapElements
-          ? specifiedKeyType?.copyWith(boxed: true)
-          : specifiedKeyType) ??
-      CoreTypes.dynamic.ref(ctx);
-
-  final collectionValueType =
-      (_boxSetOrMapElements
-          ? specifiedValueType?.copyWith(boxed: true)
-          : specifiedValueType) ??
-      CoreTypes.dynamic.ref(ctx);
-
-  final Variable collection;
-  if (isMap) {
-    ctx.pushOp(PushMap.make(), PushMap.LEN);
-    collection = Variable.alloc(
-      ctx,
-      CoreTypes.map
-          .ref(ctx)
-          .copyWith(
-            specifiedTypeArgs: [collectionKeyType, collectionValueType],
-          ),
-      boxed: false,
-    );
-  } else {
-    ctx.pushOp(PushSet.make(), PushSet.LEN);
-    collection = Variable.alloc(
-      ctx,
-      CoreTypes.set.ref(ctx).copyWith(specifiedTypeArgs: [collectionKeyType]),
-      boxed: false,
-    );
-  }
-
-  ctx.beginAllocScope();
-  final keyResultTypes = <TypeRef>[];
-  final valueResultTypes = <TypeRef>[];
-  for (final e in elements) {
-    // Free each element's temporaries immediately so large literals don't
-    // exhaust the fixed-size runtime frame
-    ctx.beginAllocScope();
-    final result = compileSetOrMapElement(
-      e,
-      collection,
-      isMap,
-      ctx,
-      specifiedKeyType,
-      specifiedValueType,
-      _boxSetOrMapElements,
-      precompiledSpreads,
-    );
-    keyResultTypes.addAll(result.map((e) => e.first));
-    valueResultTypes.addAll(result.map((e) => e.second));
-    ctx.endAllocScope();
-  }
-  ctx.endAllocScope();
-
-  if (specifiedValueType == null && keyResultTypes.isNotEmpty) {
-    return Variable(
-      collection.scopeFrameOffset,
-      collection.type.copyWith(
-        specifiedTypeArgs: [
-          TypeRef.commonBaseType(ctx, keyResultTypes.toSet()),
-          TypeRef.commonBaseType(ctx, valueResultTypes.toSet()),
-        ],
-      ),
-      boxed: false,
-    );
-  }
-
-  return collection;
-}
-
-/// Structurally determine whether the literal is a Map (true), a Set (false)
-/// or unknown (null, e.g. only spreads at the top level)
-bool? _staticKindOf(Iterable<CollectionElement> elements) {
-  for (final e in elements) {
-    final kind = _staticKindOfElement(e);
-    if (kind != null) {
-      return kind;
-    }
-  }
-  return null;
-}
-
-bool? _staticKindOfElement(CollectionElement e) {
-  if (e is MapLiteralEntry) {
-    return true;
-  } else if (e is Expression) {
-    return false;
-  } else if (e is IfElement) {
-    final elseElement = e.elseElement;
-    return _staticKindOfElement(e.thenElement) ??
-        (elseElement == null ? null : _staticKindOfElement(elseElement));
-  } else if (e is ForElement) {
-    return _staticKindOfElement(e.body);
-  }
-  return null;
-}
-
-List<Pair<TypeRef, TypeRef>> compileSetOrMapElement(
-  CollectionElement e,
-  Variable setOrMap,
-  bool isMap,
-  CompilerContext ctx,
-  TypeRef? specifiedKeyType,
-  TypeRef? specifiedValueType,
-  bool box,
-  Map<SpreadElement, Variable> precompiledSpreads,
-) {
-  if (e is Expression) {
-    if (isMap) {
-      throw CompileError(
-        'Cannot use an expression element in a map literal',
-        e,
-        ctx.library,
-        ctx,
-      );
-    }
-    var value = compileExpression(e, ctx, specifiedKeyType);
-
-    if (specifiedKeyType != null &&
-        !value.type.isAssignableTo(ctx, specifiedKeyType)) {
-      throw CompileError(
-        'Cannot use value of type ${value.type} in set of type <$specifiedKeyType>',
-      );
-    }
-
-    if (box) {
-      value = value.boxIfNeeded(ctx);
-    }
-
-    ctx.pushOp(
-      SetAdd.make(setOrMap.scopeFrameOffset, value.scopeFrameOffset),
-      SetAdd.LEN,
-    );
-
-    return [Pair(value.type, CoreTypes.nullType.ref(ctx))];
-  } else if (e is MapLiteralEntry) {
-    if (!isMap) {
-      throw CompileError(
-        'Cannot use a map entry in a set literal',
-        e,
-        ctx.library,
-        ctx,
-      );
-    }
-    var key = compileExpression(e.key, ctx, specifiedKeyType);
-
-    if (specifiedKeyType != null &&
-        !key.type.isAssignableTo(ctx, specifiedKeyType)) {
-      throw CompileError(
-        'Cannot use key of type ${key.type} in map of type <$specifiedKeyType, $specifiedValueType>',
-      );
-    }
-
-    var value = compileExpression(e.value, ctx, specifiedValueType);
-
-    if (specifiedValueType != null &&
-        !value.type.isAssignableTo(ctx, specifiedValueType)) {
-      throw CompileError(
-        'Cannot use value of type ${value.type} in map of type <$specifiedKeyType, $specifiedValueType>',
-      );
-    }
-
-    if (box) {
-      key = key.boxIfNeeded(ctx);
-      value = value.boxIfNeeded(ctx);
-    }
-
-    ctx.pushOp(
-      MapSet.make(
-        setOrMap.scopeFrameOffset,
-        key.scopeFrameOffset,
-        value.scopeFrameOffset,
-      ),
-      MapSet.LEN,
-    );
-
-    return [Pair(key.type, value.type)];
-  } else if (e is IfElement) {
-    final resultTypes = <Pair<TypeRef, TypeRef>>[];
-    final elseElement = e.elseElement;
-    macroBranch(
-      ctx,
-      null,
-      condition: (ctx) => compileExpression(e.expression, ctx),
-      thenBranch: (ctx, _) {
-        resultTypes.addAll(
-          compileSetOrMapElement(
-            e.thenElement,
-            setOrMap,
-            isMap,
-            ctx,
-            specifiedKeyType,
-            specifiedValueType,
-            box,
-            precompiledSpreads,
-          ),
+      if (isMap) {
+        final type = CoreTypes.map
+            .ref(ctx)
+            .copyWith(
+              arguments: [UnknownTypeRef.instance, UnknownTypeRef.instance],
+            );
+        collection = collection.copyWith(
+          type: type,
+          rep: ValueRep.nativeMap,
+          facts: ValueFacts(exact: type),
         );
-        return StatementInfo(-1);
-      },
-      elseBranch: elseElement == null
-          ? null
-          : (ctx, _) {
-              resultTypes.addAll(
-                compileSetOrMapElement(
-                  elseElement,
-                  setOrMap,
-                  isMap,
-                  ctx,
-                  specifiedKeyType,
-                  specifiedValueType,
-                  box,
-                  precompiledSpreads,
-                ),
-              );
-              return StatementInfo(-1);
-            },
-    );
-    return resultTypes;
-  } else if (e is ForElement) {
-    return _compileForElement(
-      e,
-      setOrMap,
-      isMap,
+        allocationCode[allocationIndex] = NewMap(
+          target,
+          constBacking: literal.isConst,
+        );
+      }
+    }
+    return _compileElement(
+      element,
+      collection,
       ctx,
-      specifiedKeyType,
-      specifiedValueType,
-      box,
-      precompiledSpreads,
-    );
-  } else if (e is SpreadElement) {
-    return _compileSpreadElement(
-      e,
-      setOrMap,
-      isMap,
-      ctx,
-      box,
-      precompiledSpreads,
+      isMap: isMap,
+      explicitKey: explicitKey,
+      explicitValue: explicitValue,
+      spreadSource: source,
     );
   }
 
-  throw CompileError('Unknown set or map collection element ${e.runtimeType}');
+  for (final element in literal.elements) {
+    final elementResult = compileElement(element);
+    // Abrupt evaluation is separate from bottom-type contributions.
+    if (!elementResult.completesNormally) {
+      return Variable.never(ctx);
+    }
+    if (isMap) {
+      for (var i = 0; i + 1 < elementResult.types.length; i += 2) {
+        keyTypes.add(elementResult.types[i]);
+        valueTypes.add(elementResult.types[i + 1]);
+      }
+    } else {
+      keyTypes.addAll(elementResult.types);
+    }
+  }
+  // Only null spreads contribute no evidence in a nonempty literal.
+  TypeRef infer(TypeRef? explicit, Set<TypeRef> values) =>
+      explicit != null && !explicit.hasSchemaHoles
+      ? explicit
+      : values.isEmpty
+      ? ctx.typeSystem.closeSchemaHoles(
+          explicit ??
+              (literal.elements.isEmpty ? CoreTypes.dynamic : CoreTypes.never)
+                  .ref(ctx),
+        )
+      : TypeRef.commonBaseType(ctx, values);
+  final resultType = (collection.type as InterfaceTypeRef).copyWith(
+    arguments: [
+      infer(explicitKey, keyTypes),
+      if (isMap) infer(explicitValue, valueTypes),
+    ],
+  );
+  final result = collection.copyWith(
+    type: resultType,
+    facts: ValueFacts(
+      exact: !isMap && !literal.isConst
+          ? CollectionTypes.linkedHashSet
+                .ref(ctx)
+                .copyWith(arguments: resultType.arguments)
+          : resultType,
+    ),
+  );
+  if (isMap &&
+      !literal.isConst &&
+      resultType.arguments.first.isSpec(CoreTypes.string) &&
+      !resultType.arguments.first.nullable) {
+    allocationCode[allocationIndex] = NewMap(target, stringKeys: true);
+  }
+  return literal.isConst ? internConst(ctx, result, result.type) : result;
 }
 
-List<Pair<TypeRef, TypeRef>> _compileForElement(
-  ForElement e,
-  Variable setOrMap,
-  bool isMap,
-  CompilerContext ctx,
-  TypeRef? specifiedKeyType,
-  TypeRef? specifiedValueType,
-  bool box,
-  Map<SpreadElement, Variable> precompiledSpreads,
-) {
-  final resultTypes = <Pair<TypeRef, TypeRef>>[];
-  final parts = e.forLoopParts;
+Iterable<CollectionElement> _leavesOf(CollectionElement element) sync* {
+  if (element is IfElement) {
+    yield* _leavesOf(element.thenElement);
+    if (element.elseElement case final alternate?) {
+      yield* _leavesOf(alternate);
+    }
+  } else if (element is ForElement) {
+    yield* _leavesOf(element.body);
+  } else {
+    yield element;
+  }
+}
 
-  StatementInfo compileBody(CompilerContext ctx) {
-    resultTypes.addAll(
-      compileSetOrMapElement(
-        e.body,
-        setOrMap,
-        isMap,
+/// Recognizes Map evidence without emitting expression evaluation. Outer
+/// bindings remain available inside loops; shadowing bindings do not.
+bool _hasMapSpreadType(
+  CompilerContext ctx,
+  SetOrMapLiteral literal,
+  SpreadElement spread,
+) {
+  for (var parent = spread.parent; parent != literal; parent = parent.parent) {
+    if (parent == null ||
+        parent is ForElement && !_usesOuterSpreadBinding(parent, spread) ||
+        parent is IfElement && parent.caseClause != null) {
+      return false;
+    }
+  }
+  TypeRef? typeOf(Expression expression) => switch (expression) {
+    SimpleIdentifier(:final name) =>
+      ctx.lookupBinding(name)?.declaredType ??
+          inferStaticExpressionType(ctx, ctx.library, expression),
+    ParenthesizedExpression(:final expression) => typeOf(expression),
+    AsExpression(:final type) => TypeRef.fromAnnotation(ctx, ctx.library, type),
+    MethodInvocation(target: null, :final methodName)
+        when ctx.lookupBinding(methodName.name) == null =>
+      inferStaticExpressionType(ctx, ctx.library, expression),
+    SetOrMapLiteral(:final typeArguments, :final elements)
+        when typeArguments?.arguments.length == 2 ||
+            elements.any((element) => element is MapLiteralEntry) =>
+      CoreTypes.map.ref(ctx),
+    _ => null,
+  };
+  return typeOf(spread.expression)
+          ?.withNullable(false)
+          .isAssignableTo(
+            ctx,
+            CoreTypes.map.ref(ctx),
+            forceAllowDynamic: false,
+          ) ??
+      false;
+}
+
+bool _usesOuterSpreadBinding(ForElement loop, SpreadElement spread) {
+  var expression = spread.expression;
+  while (expression is ParenthesizedExpression) {
+    expression = expression.expression;
+  }
+  if (expression is AsExpression) return true;
+  if (expression is! SimpleIdentifier) return false;
+  final name = expression.name;
+  return switch (loop.forLoopParts) {
+    ForPartsWithDeclarations(:final variables) => !variables.variables.any(
+      (variable) => variable.name.lexeme == name,
+    ),
+    ForEachPartsWithDeclaration(:final loopVariable) =>
+      loopVariable.name.lexeme != name,
+    ForPartsWithPattern() || ForEachPartsWithPattern() => false,
+    _ => true,
+  };
+}
+
+CollectionElementResult _compileElement(
+  CollectionElement element,
+  Variable collection,
+  CompilerContext ctx, {
+  required bool isMap,
+  required TypeRef? explicitKey,
+  required TypeRef? explicitValue,
+  Variable? spreadSource,
+}) {
+  final target = collection.ssa;
+  if (element is SpreadElement) {
+    return CollectionElementResult(
+      compileCollectionSpread(
+        element,
+        collection,
         ctx,
-        specifiedKeyType,
-        specifiedValueType,
-        box,
-        precompiledSpreads,
+        isMap: isMap,
+        isSet: !isMap,
+        source: spreadSource,
       ),
     );
-    return StatementInfo(-1);
   }
-
-  if (parts is ForEachParts) {
-    final iterable = compileExpression(parts.iterable, ctx).boxIfNeeded(ctx);
-    final itype = iterable.type;
-    if (!itype.isAssignableTo(ctx, CoreTypes.iterable.ref(ctx))) {
-      throw CompileError(
-        'Cannot iterate over ${iterable.type}',
-        parts,
-        ctx.library,
-        ctx,
-      );
-    }
-
-    final elementType = itype.specifiedTypeArgs.isEmpty
-        ? CoreTypes.dynamic.ref(ctx)
-        : itype.specifiedTypeArgs[0];
-
-    final iterator = iterable.getProperty(ctx, 'iterator');
-    late Reference loopVariable;
-
-    macroLoop(
-      ctx,
-      null,
-      initialization: (ctx) {
-        if (parts is ForEachPartsWithDeclaration) {
-          if (parts.loopVariable.type != null &&
-              !elementType.isAssignableTo(
-                ctx,
-                TypeRef.fromAnnotation(
-                  ctx,
-                  ctx.library,
-                  parts.loopVariable.type!,
-                ),
-              )) {
-            throw CompileError(
-              'Cannot assign $elementType to ${parts.loopVariable.type}',
-              parts,
-              ctx.library,
+  if (isMap && element is MapLiteralEntry) {
+    CollectionElementResult append(Variable key, Variable value) {
+      final storedKey = explicitKey == null
+          ? key.boxIfNeeded(ctx)
+          : convertForAssignment(
               ctx,
+              key,
+              explicitKey,
+              representation: MachineRepresentation.object,
+              source: element.key,
             );
-          }
-          final name = parts.loopVariable.name.lexeme;
-          ctx.setLocal(
-            name,
-            BuiltinValue().push(ctx).copyWith(type: elementType),
-          );
-          loopVariable = IdentifierReference(null, name);
-        } else if (parts is ForEachPartsWithIdentifier) {
-          loopVariable = compileExpressionAsReference(parts.identifier, ctx);
-          final type = loopVariable.resolveType(ctx);
-          if (!elementType.isAssignableTo(ctx, type)) {
-            throw CompileError(
-              'Cannot assign $elementType to $type',
-              parts,
-              ctx.library,
+      final storedValue = explicitValue == null
+          ? value.boxIfNeeded(ctx)
+          : convertForAssignment(
               ctx,
+              value,
+              explicitValue,
+              representation: MachineRepresentation.object,
+              source: element.value,
             );
-          }
-        }
-      },
-      condition: (ctx) => iterator.invoke(ctx, 'moveNext', []).result,
-      body: (ctx, ert) => compileBody(ctx),
-      update: (ctx) =>
-          loopVariable.setValue(ctx, iterator.getProperty(ctx, 'current')),
-      updateBeforeBody: true,
-    );
-  } else if (parts is ForParts) {
-    macroLoop(
-      ctx,
-      null,
-      initialization: (ctx) {
-        if (parts is ForPartsWithDeclarations) {
-          compileVariableDeclarationList(parts.variables, ctx);
-        } else if (parts is ForPartsWithExpression) {
-          if (parts.initialization != null) {
-            compileExpressionAndDiscardResult(parts.initialization!, ctx);
-          }
-        }
-      },
-      condition: parts.condition == null
-          ? null
-          : (ctx) => compileExpression(parts.condition!, ctx),
-      body: (ctx, ert) => compileBody(ctx),
-      update: (ctx) {
-        for (final u in parts.updaters) {
-          compileExpressionAndDiscardResult(u, ctx);
-        }
-      },
-    );
-  }
+      final completes = ![
+        storedKey.type,
+        storedValue.type,
+      ].any((type) => type.isSpec(CoreTypes.never) && !type.nullable);
+      if (completes) ctx.pushOp(MapSet(target, storedKey.ssa, storedValue.ssa));
+      return CollectionElementResult([
+        storedKey.type,
+        storedValue.type,
+      ], completesNormally: completes);
+    }
 
-  return resultTypes;
-}
+    CollectionElementResult compileValue(Variable key) {
+      // Value evaluation may reassign the local that supplied the key.
+      if (key.binding != null) {
+        key = key.copyIntoFreshSlot(ctx, 'map_key');
+      }
+      if (element.valueQuestion != null) {
+        return compileNullAwareCollectionValue(
+          element.value,
+          ctx,
+          explicitValue,
+          (value) => append(key, value),
+          nullContribution: CollectionElementResult([
+            key.type,
+            CoreTypes.never.ref(ctx),
+          ]),
+        );
+      }
+      return append(key, compileExpression(element.value, ctx, explicitValue));
+    }
 
-List<Pair<TypeRef, TypeRef>> _compileSpreadElement(
-  SpreadElement e,
-  Variable setOrMap,
-  bool isMap,
-  CompilerContext ctx,
-  bool box,
-  Map<SpreadElement, Variable> precompiledSpreads,
-) {
-  var src =
-      precompiledSpreads[e]?.updated(ctx) ??
-      compileExpression(e.expression, ctx);
-
-  final srcType = src.type.resolveTypeChain(ctx);
-  TypeRef keyType, valueType;
-  if (isMap) {
-    if (!srcType.isAssignableTo(ctx, CoreTypes.map.ref(ctx))) {
-      throw CompileError(
-        'Cannot spread non-Map type ${src.type} in map literal',
-        e,
-        ctx.library,
+    if (element.keyQuestion != null) {
+      return compileNullAwareCollectionValue(
+        element.key,
         ctx,
+        explicitKey,
+        compileValue,
       );
     }
-    keyType = srcType.specifiedTypeArgs.length > 1
-        ? srcType.specifiedTypeArgs[0]
-        : CoreTypes.dynamic.ref(ctx);
-    valueType = srcType.specifiedTypeArgs.length > 1
-        ? srcType.specifiedTypeArgs[1]
-        : CoreTypes.dynamic.ref(ctx);
-  } else {
-    if (!srcType.isAssignableTo(ctx, CoreTypes.iterable.ref(ctx))) {
-      throw CompileError(
-        'Cannot spread non-Iterable type ${src.type} in set literal',
-        e,
-        ctx.library,
+    final key = compileExpression(element.key, ctx, explicitKey);
+    if (key.type.isSpec(CoreTypes.never) && !key.type.nullable) {
+      return CollectionElementResult([
+        key.type,
+        key.type,
+      ], completesNormally: false);
+    }
+    return compileValue(key);
+  }
+  if (!isMap) {
+    CollectionElementResult append(Variable value) {
+      final stored = explicitKey == null
+          ? value.boxIfNeeded(ctx)
+          : convertForAssignment(
+              ctx,
+              value,
+              explicitKey,
+              representation: MachineRepresentation.object,
+              source: element,
+            );
+      final completes =
+          !stored.type.isSpec(CoreTypes.never) || stored.type.nullable;
+      if (completes) ctx.pushOp(SetAdd(target, stored.ssa));
+      return CollectionElementResult([
+        stored.type,
+      ], completesNormally: completes);
+    }
+
+    if (element is NullAwareElement) {
+      return compileNullAwareCollectionValue(
+        element.value,
         ctx,
+        explicitKey,
+        append,
+        nullContribution: CollectionElementResult([CoreTypes.never.ref(ctx)]),
       );
     }
-    keyType = srcType.specifiedTypeArgs.isNotEmpty
-        ? srcType.specifiedTypeArgs[0]
-        : CoreTypes.dynamic.ref(ctx);
-    valueType = CoreTypes.nullType.ref(ctx);
+    if (element is Expression) {
+      return append(compileExpression(element, ctx, explicitKey));
+    }
   }
-
-  // Iterate the boxed source through the iterator protocol and add each
-  // entry to the collection under construction with raw MapSet/SetAdd ops,
-  // since the destination must stay unboxed in its slot (boxing a collection
-  // copies it)
-  void compileSpreadLoop(CompilerContext ctx, Variable boxedSrc) {
-    final dynSrc = boxedSrc.copyWith(type: CoreTypes.dynamic.ref(ctx));
-    final iterator = isMap
-        ? dynSrc.getProperty(ctx, 'keys').getProperty(ctx, 'iterator')
-        : dynSrc.getProperty(ctx, 'iterator');
-    macroLoop(
-      ctx,
-      null,
-      condition: (ctx) => iterator.invoke(ctx, 'moveNext', []).result,
-      body: (ctx, _) {
-        final key = iterator.getProperty(ctx, 'current').boxIfNeeded(ctx);
-        if (isMap) {
-          final value = dynSrc.invoke(ctx, '[]', [key]).result.boxIfNeeded(ctx);
-          ctx.pushOp(
-            MapSet.make(
-              setOrMap.scopeFrameOffset,
-              key.scopeFrameOffset,
-              value.scopeFrameOffset,
-            ),
-            MapSet.LEN,
-          );
-        } else {
-          ctx.pushOp(
-            SetAdd.make(setOrMap.scopeFrameOffset, key.scopeFrameOffset),
-            SetAdd.LEN,
-          );
-        }
-        return StatementInfo(-1);
-      },
-    );
-  }
-
-  final boxedSrc = src.boxIfNeeded(ctx);
-  if (e.isNullAware) {
-    macroBranch(
-      ctx,
-      null,
-      condition: (ctx) => compileNotNullCheck(ctx, boxedSrc),
-      thenBranch: (ctx, rt) {
-        compileSpreadLoop(ctx, boxedSrc);
-        return StatementInfo(-1);
-      },
-      source: e,
-    );
-  } else {
-    compileSpreadLoop(ctx, boxedSrc);
-  }
-
-  return [Pair(keyType, valueType)];
+  throw CompileError(
+    'Unsupported set or map element ${element.runtimeType}',
+    element,
+  );
 }

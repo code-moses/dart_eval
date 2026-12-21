@@ -1,18 +1,29 @@
+import 'package:dart_eval/src/eval/compiler/collection/spread.dart';
+import 'package:control_flow_graph/control_flow_graph.dart';
+import 'package:dart_eval/src/eval/compiler/builtins.dart';
+import 'package:dart_eval/src/eval/compiler/macros/loop.dart';
+import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
+import 'package:dart_eval/src/eval/ir/alu.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/collection/for.dart';
 import 'package:dart_eval/src/eval/compiler/collection/if.dart';
-import 'package:dart_eval/src/eval/compiler/collection/spread.dart';
+
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
-import 'package:dart_eval/src/eval/compiler/macros/loop.dart';
-import 'package:dart_eval/src/eval/compiler/model/label.dart';
-import 'package:dart_eval/src/eval/compiler/statement/statement.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/const.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/context_type.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/conversion.dart';
+import 'package:dart_eval/src/eval/compiler/backend/representation.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
+import 'package:dart_eval/dart_eval_bridge.dart' show CoreTypes;
+import 'package:dart_eval/src/eval/ir/collection.dart';
+import '../values/value_rep.dart';
+import '../variable/value_facts.dart';
+import 'element_result.dart';
+import 'null_aware.dart';
 
 const _boxListElements = true;
 
@@ -22,13 +33,39 @@ Variable compileListLiteral(
   TypeRef? bound,
 ]) {
   final elements = l.elements;
+  if (bound != null) {
+    if (l.isConst && l.typeArguments == null) {
+      bound = ctx.typeSystem.constantContextType(bound);
+    }
+    bound = inferContextType(ctx, CoreTypes.list.ref(ctx), bound);
+  }
 
   TypeRef? boundType;
-  if (bound != null && bound.specifiedTypeArgs.isNotEmpty) {
-    if (bound.specifiedTypeArgs.length > 1) {
+  if (bound != null && interfaceArgumentsOf(bound).isNotEmpty) {
+    if (interfaceArgumentsOf(bound).length > 1) {
       throw CompileError('Lists can only have one type argument');
     }
-    boundType = bound.specifiedTypeArgs.first;
+    boundType = interfaceArgumentsOf(bound).first;
+    if (boundType is UnknownTypeRef) boundType = null;
+    // An inference variable is not a constraint: `<num>[...]` under
+    // `List<T>` binds `T` to `num` — let the elements decide. A bare type
+    // parameter is the same target: `[0]` under `Iterable<E>` produces
+    // `List<int>` and binds `E`.
+    if (boundType != null &&
+        (boundType.hasInferenceVariables || boundType.isTypeParameter) &&
+        elements.isNotEmpty) {
+      boundType = boundType.isTypeParameter
+          ? null
+          : boundType.lowerTypeParameters(ctx);
+    }
+  }
+  if (bound != null &&
+      (sameDeclaration(bound, CoreTypes.list.ref(ctx)) ||
+          sameDeclaration(bound, CoreTypes.iterable.ref(ctx))) &&
+      interfaceArgumentsOf(bound).isEmpty) {
+    // A raw collection context supplies dynamic instead of leaving the
+    // literal unconstrained to infer its element type from the entries.
+    boundType = CoreTypes.dynamic.ref(ctx);
   }
   TypeRef? listSpecifiedType;
   final typeArgs = l.typeArguments;
@@ -38,7 +75,11 @@ Variable compileListLiteral(
       ctx.library,
       typeArgs.arguments[0],
     );
+    // An inference-variable bound isn't a constraint — `<int>[]` under
+    // `Iterable<T>` binds `T` to `int` rather than failing the check.
     if (boundType != null &&
+        !boundType.hasInferenceVariables &&
+        !boundType.isTypeParameter &&
         !listSpecifiedType.isAssignableTo(ctx, boundType)) {
       throw CompileError(
         'List of type $listSpecifiedType is not assignable to List of type $boundType',
@@ -48,167 +89,144 @@ Variable compileListLiteral(
     listSpecifiedType = boundType;
   }
 
-  ctx.pushOp(PushList.make(), PushList.LEN);
-
-  var list = Variable.alloc(
+  // Uninferred elements are schema holes, so nested spreads can infer upward.
+  final listType = CoreTypes.list
+      .ref(ctx)
+      .copyWith(arguments: [listSpecifiedType ?? UnknownTypeRef.instance]);
+  var list = Variable.ssa(
     ctx,
-    CoreTypes.list
-        .ref(ctx)
-        .copyWith(
-          specifiedTypeArgs: [listSpecifiedType ?? CoreTypes.dynamic.ref(ctx)],
-        ),
-    boxed: false,
+    NewList(ctx.svar('list')),
+    listType,
+    rep: ValueRep.nativeList,
+    facts: ValueFacts(exact: listType),
   );
 
-  ctx.beginAllocScope();
-  ctx.labels.add(SimpleCompilerLabel());
+  ctx.beginScope();
   final resultTypes = <TypeRef>[];
   for (final e in elements) {
-    // Free each element's temporaries immediately, so large list literals
-    // don't exhaust the fixed-size runtime frame
-    ctx.beginAllocScope();
-    resultTypes.addAll(compileListElement(e, list, ctx, _boxListElements));
-    ctx.endAllocScope();
+    final element = compileListElement(e, list, ctx, _boxListElements);
+    // An element that cannot complete ends the literal's evaluation.
+    // A bottom-type contribution alone (such as ?null) does not.
+    if (!element.completesNormally) {
+      ctx.endScope();
+      return Variable.never(ctx);
+    }
+    resultTypes.addAll(element.types);
   }
-  ctx.labels.removeLast();
-  ctx.endAllocScope();
+  ctx.endScope();
 
-  if (listSpecifiedType == null) {
-    return Variable(
-      list.scopeFrameOffset,
-      CoreTypes.list
+  if (listSpecifiedType == null || listSpecifiedType.hasSchemaHoles) {
+    // A literal containing only null spreads infers Never, unlike an empty [].
+    list = list.copyWith(
+      type: CoreTypes.list
           .ref(ctx)
           .copyWith(
-            specifiedTypeArgs: [
+            arguments: [
               resultTypes.isEmpty
-                  ? CoreTypes.dynamic.ref(ctx)
+                  ? ctx.typeSystem.closeSchemaHoles(
+                      listSpecifiedType ??
+                          (elements.isEmpty
+                                  ? CoreTypes.dynamic
+                                  : CoreTypes.never)
+                              .ref(ctx),
+                    )
                   : TypeRef.commonBaseType(ctx, resultTypes.toSet()),
             ],
           ),
-      boxed: false,
     );
+    list = list.withFacts(ValueFacts(exact: list.type));
   }
 
-  return list;
+  return l.isConst ? internConst(ctx, list, list.type) : list;
 }
 
 Variable boxListContents(CompilerContext ctx, Variable list) {
-  late Variable $i, $1, len, newList;
-
+  final elementType = interfaceArgumentsOf(list.type).first;
+  final newList = Variable.ssa(
+    ctx,
+    NewList(ctx.svar('boxed_elements')),
+    (list.type as InterfaceTypeRef).copyWith(arguments: [elementType]),
+    rep: ValueRep.nativeList,
+  );
+  final index = BuiltinValue(intval: 0).push(ctx);
+  final one = BuiltinValue(intval: 1).push(ctx);
+  final length = Variable.ssa(
+    ctx,
+    IterableLength(ctx.svar('length'), list.ssa),
+    CoreTypes.int.ref(ctx),
+    rep: ValueRep.int,
+  );
   macroLoop(
     ctx,
-    AlwaysReturnType(CoreTypes.dynamic.ref(ctx), true),
-    initialization: (ctx) {
-      $i = BuiltinValue(intval: 0).push(ctx);
-      $1 = BuiltinValue(intval: 1).push(ctx);
-
-      // final len = list.length;
-      len = Variable.alloc(ctx, CoreTypes.int.ref(ctx), boxed: false);
-      ctx.pushOp(
-        PushIterableLength.make(list.scopeFrameOffset),
-        PushIterableLength.LEN,
-      );
-
-      // final newList = <T{boxed}>[];
-      ctx.pushOp(PushList.make(), PushList.LEN);
-
-      newList = Variable.alloc(
+    null,
+    condition: (ctx) => Variable.ssa(
+      ctx,
+      IntLessThan(ctx.svar('in_bounds'), index.ssa, length.ssa),
+      CoreTypes.bool.ref(ctx),
+      rep: ValueRep.bool,
+    ),
+    body: (ctx, _) {
+      final element = Variable.ssa(
         ctx,
-        CoreTypes.list
-            .ref(ctx)
-            .copyWith(
-              specifiedTypeArgs: [
-                list.type.specifiedTypeArgs[0].copyWith(boxed: true),
-              ],
-            ),
-        boxed: true,
+        IndexList(ctx.svar('element'), list.ssa, index.ssa),
+        elementType,
       );
-    },
-    condition: (ctx) {
-      // i < len
-      final v = Variable.alloc(ctx, CoreTypes.bool.ref(ctx), boxed: false);
-      ctx.pushOp(
-        NumLt.make($i.scopeFrameOffset, len.scopeFrameOffset),
-        NumLt.LEN,
-      );
-      return v;
-    },
-    body: (ctx, rt) {
-      final elementType = list.type.specifiedTypeArgs[0];
-      final v = Variable.alloc(ctx, elementType, boxed: elementType.boxed);
-      ctx.pushOp(
-        IndexList.make(list.scopeFrameOffset, $i.scopeFrameOffset),
-        IndexList.LEN,
-      );
-      final boxed = v.boxIfNeeded(ctx);
-      ctx.pushOp(
-        ListAppend.make(newList.scopeFrameOffset, boxed.scopeFrameOffset),
-        ListAppend.LEN,
-      );
-      return StatementInfo(-1);
+      ctx.pushOp(ListAppend(newList.ssa, element.boxIfNeeded(ctx).ssa));
+      return StatementInfo();
     },
     update: (ctx) {
-      final ip1 = Variable.alloc(ctx, CoreTypes.int.ref(ctx), boxed: false);
-      ctx.pushOp(
-        NumAdd.make($i.scopeFrameOffset, $1.scopeFrameOffset),
-        NumAdd.LEN,
-      );
-      ctx.pushOp(
-        CopyValue.make($i.scopeFrameOffset, ip1.scopeFrameOffset),
-        CopyValue.LEN,
-      );
-    },
-    after: (ctx) {
-      ctx.pushOp(
-        CopyValue.make(list.scopeFrameOffset, newList.scopeFrameOffset),
-        CopyValue.LEN,
-      );
+      final incremented = ctx.svar('next_index');
+      ctx.pushOp(IntAdd(incremented, index.ssa, one.ssa));
+      ctx.pushOp(Assign(index.ssa, incremented));
     },
   );
-
-  // return list.cast<T{boxed}>;
-  return Variable(
-      list.scopeFrameOffset,
-      list.type.copyWith(
-        specifiedTypeArgs: [
-          list.type.specifiedTypeArgs[0].copyWith(boxed: true),
-        ],
-      ),
-      // Only the contents were boxed; the list itself keeps its representation.
-      boxed: list.type.boxed,
-    )
-    ..name = list.name
-    ..frameIndex = list.frameIndex;
+  return newList;
 }
 
-List<TypeRef> compileListElement(
+CollectionElementResult compileListElement(
   CollectionElement e,
   Variable list,
   CompilerContext ctx,
   bool box,
 ) {
-  final listType = list.type.specifiedTypeArgs[0];
+  final listType = interfaceArgumentsOf(list.type)[0];
+  if (e is NullAwareElement) {
+    return compileNullAwareCollectionValue(e.value, ctx, listType, (value) {
+      final stored = convertForAssignment(
+        ctx,
+        value,
+        listType,
+        representation: box ? MachineRepresentation.object : null,
+        source: e,
+      );
+      ctx.pushOp(ListAppend(list.ssa, stored.ssa));
+      return CollectionElementResult([stored.type]);
+    }, nullContribution: CollectionElementResult([CoreTypes.never.ref(ctx)]));
+  }
   if (e is Expression) {
     var result = compileExpression(e, ctx, listType);
-    if (!result.type.resolveTypeChain(ctx).isAssignableTo(ctx, listType)) {
-      throw CompileError(
-        'Cannot use expression of type ${result.type} in list of type $listType',
-      );
-    }
-    if (box) {
-      result = result.boxIfNeeded(ctx);
-    }
-    ctx.pushOp(
-      ListAppend.make(list.scopeFrameOffset, result.scopeFrameOffset),
-      ListAppend.LEN,
+    result = convertForAssignment(
+      ctx,
+      result,
+      listType,
+      representation: box ? MachineRepresentation.object : null,
+      source: e,
+      description:
+          'Cannot use expression of type ${result.type} in list of type $listType',
     );
-    return [result.type];
+    if (result.type.isSpec(CoreTypes.never) && !result.type.nullable) {
+      return CollectionElementResult([result.type], completesNormally: false);
+    }
+    ctx.pushOp(ListAppend(list.ssa, result.ssa));
+    return CollectionElementResult([result.type]);
   } else if (e is IfElement) {
     return compileIfElementForList(e, list, ctx, box);
   } else if (e is ForElement) {
     return compileForElementForList(e, list, ctx, box);
   } else if (e is SpreadElement) {
-    return compileSpreadElementForList(e, list, ctx, box);
+    return CollectionElementResult(
+      compileSpreadElementForList(e, list, ctx, box),
+    );
   }
   throw CompileError('Unknown list collection element ${e.runtimeType}');
 }

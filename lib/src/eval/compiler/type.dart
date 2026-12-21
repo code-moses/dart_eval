@@ -1,393 +1,201 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:collection/collection.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
-import 'package:dart_eval/src/eval/compiler/expression/method_invocation.dart';
-import 'package:dart_eval/src/eval/compiler/model/function_type.dart';
-import 'package:dart_eval/src/eval/runtime/type.dart';
 
-import 'builtins.dart';
 import 'context.dart';
 import 'errors.dart';
+import 'types/function_type.dart';
+import 'types/substitution.dart';
+import 'types/type_decl.dart';
+import 'types/type_parameter.dart';
 
-/// Reference to a type in the compiler. Types are initially created
-/// with a [file] and [name], and resolved lazily with [resolveTypeChain]
-/// to fill in information such as [extendsType], [implementsType], and
-/// [withType].
-class TypeRef {
-  const TypeRef(
-    this.file,
-    this.name, {
-    this.extendsType,
-    this.implementsType = const [],
-    this.withType = const [],
-    this.genericParams = const [],
-    this.specifiedTypeArgs = const [],
-    this.recordFields = const [],
-    this.resolved = false,
-    this.functionType,
-    this.boxed = true,
-    this.nullable = false,
-  });
+export 'types/substitution.dart';
+export 'types/type_factory.dart';
+export 'types/type_decl.dart';
+export 'types/type_system.dart';
+export 'types/runtime_types.dart';
+export 'types/type_scope.dart';
+export 'types/type_parameter.dart';
+export 'types/function_type.dart';
 
-  final int file;
-  final String name;
-  final TypeRef? extendsType;
-  final List<TypeRef> implementsType;
-  final List<TypeRef> withType;
-  final List<GenericParam> genericParams;
-  final List<TypeRef> specifiedTypeArgs;
-  final List<RecordParameterType> recordFields;
-  final EvalFunctionType? functionType;
-  final bool resolved;
-  final bool boxed;
+/// The action required to assign a value to a typed slot.
+enum AssignmentConversion {
+  /// The source type is a subtype of the destination type.
+  none,
+
+  /// Dart permits the assignment, but the value must be checked at runtime.
+  runtimeCheck,
+
+  /// Dart rejects the assignment statically.
+  invalid,
+
+  /// `int` into a `double` context — requires an `int → double` widening.
+  intToDouble,
+}
+
+/// Reference to a type in the compiler — a sealed hierarchy of immutable
+/// type values: [InterfaceTypeRef] (nominal `C<T...>`),
+/// [TypeParameterTypeRef], [FunctionTypeRef], and [RecordTypeRef]. The
+/// declaration a nominal type names owns its resolved structure
+/// (supertypes, type parameters) through [CompilerContext.typeSystem].
+sealed class TypeRef {
+  const TypeRef({required this.nullable});
+
   final bool nullable;
 
-  /// Create and cache a [TypeRef] given a [file] and [name].
-  /// This type ref contains only basic info and can be resolved later.
-  factory TypeRef.cache(
-    CompilerContext ctx,
-    int file,
-    String name, {
-    int? fileRef,
-  }) {
-    TypeRef $type;
-    if (!ctx.typeRefCache.containsKey(file)) {
-      ctx.typeRefCache[file] = {};
+  /// Whether this type has no values, including parameters bounded by Never.
+  bool get isBottom {
+    var type = this;
+    Set<TypeParameterDef>? seen;
+    while (!type.nullable) {
+      if (type.isSpec(CoreTypes.never)) return true;
+      if (type is! TypeParameterTypeRef) return false;
+      final bound = type.effectiveBound;
+      if (bound == null || !(seen ??= {}).add(type.parameter)) return false;
+      type = bound;
     }
+    return false;
+  }
 
-    final fileCache = ctx.typeRefCache[file]!;
-    if (!fileCache.containsKey(name)) {
-      $type = (fileCache[name] = TypeRef(file, name));
-    } else {
-      $type = fileCache[name]!;
+  /// Whether the runtime value can be null, including erased representations
+  /// and type parameter bounds that lack a `?` on their annotation.
+  bool get hasNullableRepresentation => _hasNullableRepresentation();
+
+  bool _hasNullableRepresentation([Set<TypeParameterDef>? visiting]) {
+    final type = erasedExtensionType;
+    if (type.nullable ||
+        type.isSpec(CoreTypes.nullType) ||
+        type.isSpec(CoreTypes.dynamic) ||
+        type.isSpec(CoreTypes.voidType)) {
+      return true;
     }
+    if (type is TypeParameterTypeRef) {
+      final bound = type.effectiveBound;
+      final active = visiting ?? <TypeParameterDef>{};
+      return bound == null ||
+          !active.add(type.parameter) ||
+          bound._hasNullableRepresentation(active);
+    }
+    if (type.isSpec(AsyncTypes.futureOr)) {
+      final arguments = interfaceArgumentsOf(type);
+      return arguments.isEmpty ||
+          arguments.first._hasNullableRepresentation(visiting);
+    }
+    return false;
+  }
 
-    if (fileRef != null) {
-      if (!ctx.typeRefInverseCache.containsKey($type)) {
-        ctx.typeRefInverseCache[$type] = [];
+  /// Erases only an outer extension type, preserving its representation's
+  /// nullability. Nested runtime descriptor components erase independently.
+  TypeRef get erasedExtensionType {
+    var type = this;
+    if (type is! InterfaceTypeRef ||
+        type.decl is! SourceTypeDecl ||
+        type.decl.kind != TypeDeclKind.extensionType) {
+      return type;
+    }
+    final previousApplications = <TypeDecl, TypeRef>{};
+    bool consumesArgument(TypeRef container, TypeRef argument) =>
+        interfaceArgumentsOf(container).any(
+          (child) =>
+              child.withNullable(false) == argument.withNullable(false) ||
+              consumesArgument(child, argument),
+        );
+    var nullable = type.nullable;
+    while (type is InterfaceTypeRef &&
+        type.decl is SourceTypeDecl &&
+        type.decl.kind == TypeDeclKind.extensionType) {
+      final declaration = type.decl as SourceTypeDecl;
+      if (declaration.extensionRepresentation is! TypeParameterTypeRef) {
+        final previous = previousApplications[declaration];
+        // A repeated declaration must consume part of its previous argument
+        // tree. Parameter-only wrappers may expose that subtree indirectly.
+        if (previous != null && !consumesArgument(previous, type)) {
+          throw CompileError(
+            'Cyclic extension type representation: ${type.name}',
+          );
+        }
+        previousApplications[declaration] = type;
       }
-      ctx.typeRefInverseCache[$type]!.add(fileRef);
+      type = declaration.extensionRepresentationFor(type)!;
+      nullable = nullable || type.nullable;
     }
-
-    ctx.typeRefIndexMap[$type] = ctx.typeNames.length;
-    ctx.runtimeTypeList.add($type);
-    ctx.typeNames.add(name);
-
-    return $type;
+    return type.withNullable(nullable);
   }
 
   /// Given a set of [TypeRef]s, find their closest common ancestor type.
-  factory TypeRef.commonBaseType(CompilerContext ctx, Set<TypeRef> types) {
-    assert(types.isNotEmpty);
-    var makeNullable = types.remove(CoreTypes.nullType.ref(ctx));
-    if (types.isEmpty) {
-      return CoreTypes.nullType.ref(ctx);
-    }
-    if (types.length == 1) {
-      return makeNullable ? types.first.copyWith(nullable: true) : types.first;
-    }
-    final chains = types
-        .map((e) => e.resolveTypeChain(ctx).getTypeChain(ctx))
-        .toList();
-
-    // Cross-level type deduplication
-    for (final chain in chains) {
-      final typeSet = <TypeRef>{};
-      for (final typeList in chain) {
-        for (final type in [...typeList]) {
-          if (!typeSet.contains(type)) {
-            typeSet.add(type);
-          } else {
-            typeList.remove(type);
-          }
-        }
-      }
-    }
-
-    final refCount = <TypeRef, int>{};
-    final layer = <TypeRef, int>{};
-    var i = 0;
-
-    var passes = 0;
-    t:
-    while (true) {
-      for (final chain in chains) {
-        if (i > chain.length - 1) {
-          passes++;
-          if (passes > chains.length - 1) {
-            break t;
-          }
-          continue;
-        }
-        final types = chain[i];
-        for (final type in types) {
-          if (refCount[type] == null) {
-            refCount[type] = 1;
-            layer[type] = i;
-          } else {
-            refCount[type] = refCount[type]! + 1;
-            layer[type] = layer[type]! + i;
-          }
-        }
-      }
-      passes = 0;
-      i++;
-    }
-
-    refCount.removeWhere((key, value) => value < types.length);
-
-    final sorted = refCount.keys.toList()
-      ..sort((k1, k2) => layer[k1]! - layer[k2]!);
-
-    return makeNullable ? sorted[0].copyWith(nullable: true) : sorted[0];
-  }
+  factory TypeRef.commonBaseType(CompilerContext ctx, Set<TypeRef> types) =>
+      ctx.typeSystem.leastUpperBound(types);
 
   /// Create a [TypeRef] from a [TypeAnnotation] and library ID.
+  /// Thin forwarder onto [TypeFactory]; resolution lives there.
   factory TypeRef.fromAnnotation(
     CompilerContext ctx,
     int library,
-    TypeAnnotation typeAnnotation,
-  ) {
-    if (typeAnnotation is GenericFunctionType) {
-      return CoreTypes.function.ref(ctx);
-    }
-    if (typeAnnotation is RecordTypeAnnotation) {
-      final fields = <RecordParameterType>[];
-
-      var name = '@record<';
-      var positionalFields = 1;
-      for (var i = 0; i < typeAnnotation.positionalFields.length; i++) {
-        final field = typeAnnotation.positionalFields[i];
-        final fType = TypeRef.fromAnnotation(ctx, library, field.type);
-        fields.add(
-          RecordParameterType('\$${positionalFields++}', fType, false),
-        );
-        name += '$fType';
-        if (i < typeAnnotation.positionalFields.length - 1) {
-          name += ',';
-        }
-      }
-
-      final namedFields =
-          typeAnnotation.namedFields?.fields ??
-          <RecordTypeAnnotationNamedField>[];
-      if (namedFields.isNotEmpty) {
-        name += ',{';
-      }
-      for (var i = 0; i < namedFields.length; i++) {
-        final field = namedFields[i];
-        final fType = TypeRef.fromAnnotation(ctx, library, field.type);
-        fields.add(RecordParameterType(field.name.lexeme, fType, true));
-        name += '${field.name.lexeme}:$fType';
-        if (i < namedFields.length - 1) {
-          name += ',';
-        }
-      }
-      if (namedFields.isNotEmpty) {
-        name += '}';
-      }
-      name += '>';
-      return TypeRef(
-        -1,
-        name,
-        recordFields: fields,
-        extendsType: CoreTypes.record.ref(ctx),
-        resolved: true,
-        boxed: false,
-        nullable: typeAnnotation.question != null,
-      );
-    }
-    typeAnnotation as NamedType;
-    final n = typeAnnotation.name.stringValue ?? typeAnnotation.name.value();
-    final unspecifiedType =
-        ctx.temporaryTypes[library]?[n] ?? ctx.visibleTypes[library]?[n];
-    if (unspecifiedType == null) {
-      throw CompileError(
-        'Unknown type $n',
-        typeAnnotation.parent,
-        library,
-        ctx,
-      );
-    }
-    final typeArgs = typeAnnotation.typeArguments;
-    if (typeArgs != null) {
-      final resolved = <TypeRef>[];
-      for (final arg in typeArgs.arguments) {
-        resolved.add(TypeRef.fromAnnotation(ctx, library, arg));
-      }
-      return unspecifiedType.copyWith(
-        specifiedTypeArgs: resolved,
-        nullable: typeAnnotation.question != null,
-      );
-    }
-    return unspecifiedType.copyWith(nullable: typeAnnotation.question != null);
+    TypeAnnotation typeAnnotation, {
+    Map<String, TypeRef> typeParameters = const {},
+  }) {
+    return ctx.typeFactory.fromAnnotation(
+      library,
+      typeAnnotation,
+      typeParameters: typeParameters,
+    );
   }
 
   /// Create a [TypeRef] from a [BridgeTypeAnnotation].
+  /// Thin forwarder onto [TypeFactory]; resolution lives there.
   factory TypeRef.fromBridgeAnnotation(
     CompilerContext ctx,
     BridgeTypeAnnotation typeAnnotation, {
     TypeRef? specifyingType,
     TypeRef? specifiedType,
-    bool staticSource = true,
+    Map<String, TypeRef> typeParameters = const {},
   }) {
-    return TypeRef.fromBridgeTypeRef(
-      ctx,
-      typeAnnotation.type,
-      staticSource: staticSource,
+    return ctx.typeFactory.fromBridgeAnnotation(
+      typeAnnotation,
       specifyingType: specifyingType,
       specifiedType: specifiedType,
-    ).copyWith(nullable: typeAnnotation.nullable);
+      typeParameters: typeParameters,
+    );
   }
 
   factory TypeRef.fromBridgeTypeRef(
     CompilerContext ctx,
     BridgeTypeRef typeReference, {
-    bool staticSource = true,
     TypeRef? specifyingType,
     TypeRef? specifiedType,
+    Map<String, TypeRef> typeParameters = const {},
   }) {
-    final cacheId = typeReference.cacheId;
-    if (cacheId != null) {
-      final t = ctx.runtimeTypeList[cacheId];
-      if (staticSource) {
-        return t.isUnboxedAcrossFunctionBoundaries
-            ? t.copyWith(boxed: false)
-            : t.copyWith(boxed: true);
-      }
-      return t.copyWith(boxed: true);
-    }
-    final spec = typeReference.spec;
-    if (spec != null) {
-      final specifiedTypeArgs = <TypeRef>[];
-      for (final arg in typeReference.typeArgs) {
-        specifiedTypeArgs.add(
-          TypeRef.fromBridgeAnnotation(
-            ctx,
-            arg,
-            staticSource: staticSource,
-            specifiedType: specifiedType,
-          ),
-        );
-      }
-      final lib =
-          ctx.libraryMap[spec.library] ??
-          (throw CompileError('Bridge: cannot find library ${spec.library}'));
-      final typeSpec =
-          ctx.visibleTypes[lib]![spec.name] ??
-          (throw CompileError(
-            'Bridge: cannot find type ${spec.name} in library ${spec.library}',
-          ));
-      return typeSpec.copyWith(
-        specifiedTypeArgs: specifiedTypeArgs,
-        boxed: true,
-      );
-    }
-    final ref = typeReference.ref;
-    if (ref != null) {
-      final currentClass = ctx.currentClass;
-
-      // This looks very similar to ctx.currentClassName but it is not the
-      // same.
-      // currentClassName is currentClass.namePart.toString()
-      // (used to be currentClass.name.lexeme)
-      final name = switch (currentClass) {
-        ClassDeclaration() => currentClass.namePart.typeName.stringValue,
-        EnumDeclaration() => currentClass.namePart.typeName.stringValue,
-        null => null,
-        _ => throw UnimplementedError(),
-      };
-
-      /*
-      // Is this correct? Is name ever NOT NULL? Not in any of the tests!
-      if (name != null) {
-        print('');
-      }
-      */
-
-      specifiedType ??= ctx.visibleTypes[ctx.library]![name];
-
-      if (specifiedType == null) {
-        return CoreTypes.dynamic.ref(ctx);
-      }
-
-      final declaration =
-          ctx.topLevelDeclarationsMap[specifiedType.file]![specifiedType.name]!;
-      if (!declaration.isBridge) {
-        throw CompileError(
-          'Trying to resolve bridged generic type $ref on $specifiedType, which is not a bridge class',
-        );
-      }
-      final dec = declaration.bridge!;
-      if (dec is! BridgeClassDef) {
-        throw CompileError(
-          'Trying to resolve bridged generic type $ref on $specifiedType, which is not a bridge class',
-        );
-      }
-
-      final genericIndex = dec.type.generics.keys.toList().indexWhere(
-        (key) => key == ref,
-      );
-      if (specifiedType.specifiedTypeArgs.isNotEmpty) {
-        return specifiedType.specifiedTypeArgs[genericIndex];
-      }
-      final generic = dec.type.generics[ref]!;
-      final $extends = generic.$extends;
-      final boundType = $extends == null
-          ? CoreTypes.dynamic.ref(ctx)
-          : TypeRef.fromBridgeTypeRef(ctx, $extends);
-
-      if (specifyingType != null) {
-        final syDeclaration =
-            ctx.topLevelDeclarationsMap[specifyingType.file]![specifyingType
-                .name]!;
-        final syDec = syDeclaration.declaration!;
-
-        if (syDec is! ClassDeclaration) {
-          throw CompileError('Specifying types from bridge is not supported');
-        }
-        final syExtends = syDec.extendsClause;
-        if (syExtends != null &&
-            syExtends.superclass.name.stringValue == specifiedType.name) {
-          final declaredType =
-              syExtends.superclass.typeArguments?.arguments[genericIndex];
-          if (declaredType != null) {
-            final resolvedDeclaredType = TypeRef.fromAnnotation(
-              ctx,
-              specifyingType.file,
-              declaredType,
-            );
-            if (!resolvedDeclaredType.isAssignableTo(ctx, boundType)) {
-              throw CompileError(
-                "Type argument $resolvedDeclaredType does not conform to type parameter $ref's"
-                "bound ($boundType)",
-              );
-            }
-            return resolvedDeclaredType;
-          }
-        }
-      }
-
-      return boundType;
-    }
-    final gft = typeReference.gft;
-    if (gft != null) {
-      return CoreTypes.function
-          .ref(ctx)
-          .copyWith(
-            functionType: EvalFunctionType.fromBridgeFunctionDef(ctx, gft),
-          );
-    }
-    throw CompileError(
-      'No support for looking up types by other bridge annotation types',
+    return ctx.typeFactory.fromBridgeTypeRef(
+      typeReference,
+      specifyingType: specifyingType,
+      specifiedType: specifiedType,
+      typeParameters: typeParameters,
     );
   }
 
   static TypeRef? $this(CompilerContext ctx) {
-    if (ctx.currentClass == null) {
+    final currentClass = ctx.currentClass;
+    if (currentClass == null) {
       return null;
     }
-    return TypeRef.lookupDeclaration(ctx, ctx.library, ctx.currentClass!);
+    final ref = TypeRef.lookupDeclaration(
+      ctx,
+      ctx.enclosingLibrary ?? ctx.library,
+      currentClass,
+    );
+    // Inside the class, `this` is self-instantiated: `C<T>` where `T` is the
+    // class's own parameter — not the raw declaration type `C<dynamic>`.
+    final decl = nominalDeclOf(ref);
+    if (decl != null && decl.typeParameters.isNotEmpty) {
+      final params = classLikeClauses(currentClass).$4;
+      final refs = classTypeParameterRefs(ctx, ref.file, ref.name, params);
+      if (refs.isNotEmpty) {
+        return (ref as InterfaceTypeRef).copyWith(
+          arguments: refs.values.toList(),
+        );
+      }
+    }
+    return ref;
   }
 
   factory TypeRef.lookupDeclaration(
@@ -396,537 +204,115 @@ class TypeRef {
     Declaration dec, {
     String? prefix,
   }) {
-    final name = switch (dec) {
-      ClassDeclaration() => dec.namePart.toString(),
-      EnumDeclaration() => dec.namePart.toString(),
-      Declaration() => throw UnimplementedError(),
-    };
-
+    final name = declarationName(dec);
     return ctx
             .visibleTypes[library]!['${prefix != null ? '$prefix.' : ''}$name'] ??
         (throw CompileError('Class/enum $name not found'));
   }
 
-  static TypeRef? lookupFieldType(
+  /// Whether this type names the declaration [spec] refers to. Nullability
+  /// and type arguments are ignored, matching today's nominal `==`.
+  bool isSpec(BridgeTypeSpec spec) =>
+      nominalDeclOf(this)?.isSpec(spec) ?? false;
+
+  /// Whether this type's declaration lives in `dart:core`.
+  bool get isDartCore => nominalDeclOf(this)?.isDartCore ?? false;
+
+  /// Records have no declaration — the canonical `@record` name is the only
+  /// identity.
+  bool get isRecord => this is RecordTypeRef;
+
+  /// An interface `Function` type with no resolved signature — a bare
+  /// `Function` annotation or a generic callable whose signature wasn't
+  /// lowered. Distinct from [isFunctionLike], which also covers
+  /// [FunctionTypeRef]s.
+  bool get isBareFunction =>
+      this is InterfaceTypeRef && isSpec(CoreTypes.function);
+
+  /// Anything callable-as-`Function`: a bare `Function` interface type or
+  /// a structural [FunctionTypeRef].
+  bool get isFunctionLike => isBareFunction || this is FunctionTypeRef;
+
+  /// Whether every value of this type reports exactly this runtime type:
+  /// leaf classes that cannot be subclassed (`int`, `double`, `bool`,
+  /// `String`, `Null`) and records built entirely of them. Nullable and
+  /// subclassable types can hold values whose runtime type is narrower.
+  /// Used to skip record-type reification when it can never change the
+  /// declared record type.
+  bool hasFixedRuntimeType(CompilerContext ctx) {
+    if (nullable) return false;
+    final self = this;
+    if (self is RecordTypeRef) {
+      return self.positional.every((t) => t.hasFixedRuntimeType(ctx)) &&
+          self.named.values.every((t) => t.hasFixedRuntimeType(ctx));
+    }
+    return isSpec(CoreTypes.int) ||
+        isSpec(CoreTypes.double) ||
+        isSpec(CoreTypes.bool) ||
+        isSpec(CoreTypes.string) ||
+        isSpec(CoreTypes.nullType);
+  }
+
+  bool get isTypeParameter => this is TypeParameterTypeRef;
+
+  bool get isClassTypeParameter {
+    final self = this;
+    return self is TypeParameterTypeRef && self.parameter.owner.isClassLike;
+  }
+
+  /// Whether the runtime descriptor for this type embeds a type parameter,
+  /// so its id must be resolved against the active type environment.
+  bool get requiresTypeEnvironment => switch (this) {
+    UnknownTypeRef() => false,
+    TypeParameterTypeRef() => true,
+    InterfaceTypeRef(:final arguments) => arguments.any(
+      (type) => type.requiresTypeEnvironment,
+    ),
+    RecordTypeRef(:final positional, :final named) =>
+      positional.any((type) => type.requiresTypeEnvironment) ||
+          named.values.any((type) => type.requiresTypeEnvironment),
+    FunctionTypeRef(:final signature) =>
+      signature.returnType.requiresTypeEnvironment ||
+          signature.positional.any((type) => type.requiresTypeEnvironment) ||
+          signature.named.values.any(
+            (parameter) => parameter.type.requiresTypeEnvironment,
+          ),
+  };
+
+  /// Call-site and unresolved alias parameters are inference variables,
+  /// rather than declared parameters visible in the current scope.
+  bool get hasInferenceVariables {
+    final self = this;
+    return (self is TypeParameterTypeRef &&
+            (self.parameter.owner.kind == TypeParameterOwnerKind.callSite ||
+                self.parameter.owner.kind ==
+                    TypeParameterOwnerKind.typeAlias)) ||
+        interfaceArgumentsOf(self).any((arg) => arg.hasInferenceVariables);
+  }
+
+  /// An omitted pattern context constrains no type; unlike `dynamic`, it
+  /// lets the expression supply the missing part of a nested type schema.
+  bool get hasSchemaHoles => switch (this) {
+    UnknownTypeRef() => true,
+    InterfaceTypeRef(:final arguments) => arguments.any(
+      (t) => t.hasSchemaHoles,
+    ),
+    RecordTypeRef(:final positional, :final named) =>
+      positional.any((t) => t.hasSchemaHoles) ||
+          named.values.any((t) => t.hasSchemaHoles),
+    FunctionTypeRef(:final signature) =>
+      signature.returnType.hasSchemaHoles ||
+          signature.positional.any((t) => t.hasSchemaHoles) ||
+          signature.named.values.any((p) => p.type.hasSchemaHoles),
+    TypeParameterTypeRef() => false,
+  };
+
+  /// Classifies Dart assignment compatibility of a [this] value into a
+  /// [slot] without conflating `dynamic` with a subtype proof.
+  AssignmentConversion assignmentConversionTo(
     CompilerContext ctx,
-    TypeRef $class,
-    String field, {
-    bool forFieldFormal = false,
-    bool forSet = false,
-    AstNode? source,
-  }) {
-    if ($class == CoreTypes.dynamic.ref(ctx)) {
-      return null;
-    }
-    final f = getKnownFields(ctx)[$class];
-    if (f != null) {
-      final d = f[field];
-      if (d != null) {
-        return d.fieldType?.toAlwaysReturnType(ctx, $class, [], {})?.type ??
-            CoreTypes.dynamic.ref(ctx);
-      }
-    }
-
-    if ($class.recordFields.isNotEmpty) {
-      final field0 = $class.recordFields.firstWhereOrNull(
-        (f) => f.name == field,
-      );
-      if (field0 != null) {
-        return field0.type.copyWith(boxed: true);
-      }
-    }
-    if (ctx.instanceDeclarationsMap[$class.file]!.containsKey($class.name)) {
-      final $declarations =
-          ctx.instanceDeclarationsMap[$class.file]![$class.name]!;
-      if (forSet) {
-        if ($declarations.containsKey('$field*s')) {
-          final f = $declarations['$field*s'];
-          if (f is! MethodDeclaration) {
-            throw CompileError(
-              'Cannot query setter type of F${$class.file}:${$class.name}.$field, which is not a method',
-              source,
-            );
-          }
-          final parameter =
-              f.parameters!.parameters.first as RegularFormalParameter;
-          final annotation = parameter.type;
-          if (annotation == null) {
-            return null;
-          }
-          return TypeRef.fromAnnotation(ctx, $class.file, annotation);
-        }
-      }
-      if ($declarations.containsKey(field)) {
-        final f = $declarations[field];
-        if (f is MethodDeclaration && !f.isGetter && !f.isSetter) {
-          return CoreTypes.function.ref(ctx);
-        }
-        if (f is! VariableDeclaration) {
-          throw CompileError(
-            'Cannot query field type of ${$class.name}.$field, which is not a field',
-            source,
-          );
-        }
-        final annotation = (f.parent as VariableDeclarationList).type;
-        if (annotation != null) {
-          return TypeRef.fromAnnotation(
-            ctx,
-            $class.file,
-            annotation,
-          ).copyWith(boxed: true);
-        }
-        if (ctx.inferredFieldTypes.containsKey($class.file) &&
-            ctx.inferredFieldTypes[$class.file]!.containsKey($class.name) &&
-            ctx.inferredFieldTypes[$class.file]![$class.name]!.containsKey(
-              field,
-            )) {
-          return ctx.inferredFieldTypes[$class.file]![$class.name]![field]!;
-        }
-        return null;
-      } else if (!forFieldFormal && $declarations.containsKey('$field*g')) {
-        final f = $declarations['$field*g'];
-        if (f is! MethodDeclaration) {
-          throw CompileError(
-            'Cannot query getter type of F${$class.file}:${$class.name}.$field, which is not a method',
-            source,
-          );
-        }
-        final annotation = f.returnType;
-        if (annotation == null) {
-          return null;
-        }
-        return TypeRef.fromAnnotation(ctx, $class.file, annotation);
-      }
-    }
-    final dec = ctx.topLevelDeclarationsMap[$class.file]![$class.name]!;
-
-    if (dec.isBridge) {
-      final br = dec.bridge as BridgeClassDef;
-      final fd = br.fields[field];
-      if (fd != null) {
-        return TypeRef.fromBridgeAnnotation(
-          ctx,
-          fd.type,
-          specifiedType: $class,
-        );
-      }
-      final get = br.getters[field];
-      if (get != null) {
-        return TypeRef.fromBridgeAnnotation(
-          ctx,
-          get.functionDescriptor.returns,
-          specifiedType: $class,
-        );
-      }
-      final set = br.getters[field];
-      if (set != null) {
-        return TypeRef.fromBridgeAnnotation(
-          ctx,
-          set.functionDescriptor.returns,
-          specifiedType: $class,
-        );
-      }
-      final $extends = br.type.$extends;
-      if ($extends == null) {
-        throw CompileError(
-          'Field $field not found in bridge class ${$class}',
-          source,
-        );
-      } else {
-        final $super = TypeRef.fromBridgeTypeRef(ctx, $extends);
-        return TypeRef.lookupFieldType(
-          ctx,
-          $super.inheritTypeArgsFrom(ctx, $class),
-          field,
-          source: source,
-        );
-      }
-    } else if (dec.declaration is EnumDeclaration && field == 'index') {
-      return CoreTypes.int.ref(ctx);
-    } else {
-      if (forFieldFormal) {
-        throw CompileError(
-          'Field formals did not find field $field in class ${$class}',
-          source,
-        );
-      }
-      final dec0 = dec.declaration;
-      final $extends = dec0 is ClassDeclaration ? dec0.extendsClause : null;
-      if ($extends == null) {
-        if ($class == CoreTypes.object.ref(ctx)) {
-          throw CompileError(
-            'Field $field not found in class ${$class} or its superclasses',
-            source,
-          );
-        }
-        return TypeRef.lookupFieldType(ctx, CoreTypes.object.ref(ctx), field);
-      } else {
-        final $super =
-            ctx.visibleTypes[$class.file]![$extends
-                    .superclass
-                    .name
-                    .stringValue ??
-                $extends.superclass.name.value()]!;
-        return TypeRef.lookupFieldType(
-          ctx,
-          $super.inheritTypeArgsFrom(ctx, $class),
-          field,
-        );
-      }
-    }
-  }
-
-  /// Resolve the full type chain of this [TypeRef]. If it or its supertypes
-  /// have already been resolved, it will return a copy of the resolved type
-  /// from the cache.
-  TypeRef resolveTypeChain(
-    CompilerContext ctx, {
-    int recursionGuard = 0,
-    Set<TypeRef> stack = const {},
-    AstNode? source,
-  }) {
-    if (recursionGuard > 500) {
-      throw CompileError(
-        'Reached max limit on recursion while resolving types. '
-        'Your type hierarchy is probably recursive (caught while resolving $this)',
-      );
-    }
-    final stack0 = {...stack, this};
-    final rg = recursionGuard + 1;
-    final resolvedSpecifiedTypeArgs = specifiedTypeArgs
-        .map(
-          (e) => stack.contains(e)
-              ? e
-              : e.resolveTypeChain(ctx, recursionGuard: rg, stack: stack0),
-        )
-        .toList();
-    if (resolved) {
-      return copyWith(specifiedTypeArgs: resolvedSpecifiedTypeArgs);
-    }
-
-    if (recordFields.isNotEmpty) {
-      return copyWith(
-        resolved: true,
-        extendsType: CoreTypes.record.ref(ctx),
-        specifiedTypeArgs: resolvedSpecifiedTypeArgs,
-        boxed: false,
-      );
-    }
-
-    final $cached = ctx.typeRefCache[file]![name]!;
-    if ($cached.resolved) {
-      return $cached.copyWith(
-        boxed: boxed,
-        specifiedTypeArgs: resolvedSpecifiedTypeArgs,
-      );
-    }
-
-    TypeRef? $super;
-    final $with = <TypeRef>[];
-    final $implements = <TypeRef>[];
-
-    final declaration = ctx.topLevelDeclarationsMap[file]![name]!;
-
-    NamedType? superName;
-    List<NamedType> implementsNames;
-    List<NamedType> withNames;
-    List<GenericParam> generics;
-
-    if (declaration.isBridge) {
-      implementsNames = [];
-      withNames = [];
-      generics = [];
-
-      if (declaration.bridge is BridgeEnumDef) {
-        $super = CoreTypes.enumType.ref(ctx);
-      } else {
-        final br = declaration.bridge as BridgeClassDef;
-        final type = br.type;
-
-        if (type.$extends != null) {
-          $super =
-              TypeRef.fromBridgeTypeRef(
-                ctx,
-                type.$extends!,
-                specifiedType: this,
-              ).resolveTypeChain(
-                ctx,
-                recursionGuard: rg,
-                stack: stack0,
-                source: source,
-              );
-        }
-
-        for (final $i in type.$implements) {
-          $implements.add(
-            TypeRef.fromBridgeTypeRef(
-              ctx,
-              $i,
-              specifiedType: this,
-            ).resolveTypeChain(
-              ctx,
-              recursionGuard: rg,
-              stack: stack0,
-              source: source,
-            ),
-          );
-        }
-
-        for (final $i in type.$with) {
-          $with.add(
-            TypeRef.fromBridgeTypeRef(
-              ctx,
-              $i,
-              specifiedType: this,
-            ).resolveTypeChain(
-              ctx,
-              recursionGuard: rg,
-              stack: stack0,
-              source: source,
-            ),
-          );
-        }
-
-        for (final $g in type.generics.entries) {
-          final gExtends = $g.value.$extends;
-          final type0 = gExtends == null
-              ? null
-              : TypeRef.fromBridgeTypeRef(ctx, gExtends);
-          generics.add(
-            GenericParam(
-              $g.key,
-              type0?.resolveTypeChain(
-                ctx,
-                recursionGuard: rg,
-                stack: stack0,
-                source: source,
-              ),
-            ),
-          );
-        }
-      }
-    } else {
-      final dec = declaration.declaration!;
-      final extendsClause = dec is ClassDeclaration ? dec.extendsClause : null;
-      final withClause = dec is ClassDeclaration
-          ? dec.withClause
-          : (dec as EnumDeclaration).withClause;
-      final implementsClause = dec is ClassDeclaration
-          ? dec.implementsClause
-          : (dec as EnumDeclaration).implementsClause;
-      final typeParameters = dec is ClassDeclaration
-          ? dec.namePart.typeParameters
-          : (dec as EnumDeclaration).namePart.typeParameters;
-      superName = extendsClause?.superclass;
-      withNames = withClause?.mixinTypes.toList() ?? [];
-      implementsNames = implementsClause?.interfaces.toList() ?? [];
-      generics =
-          typeParameters?.typeParameters
-              .map(
-                (t) => GenericParam(
-                  t.name.lexeme,
-                  t.bound == null
-                      ? null
-                      : TypeRef.fromAnnotation(ctx, file, t.bound!),
-                ),
-              )
-              .toList() ??
-          [];
-    }
-
-    if (superName != null) {
-      final typeParams =
-          superName.typeArguments?.arguments
-              .map((a) => TypeRef.fromAnnotation(ctx, file, a))
-              .map(
-                (a) => stack.contains(a)
-                    ? a
-                    : a.resolveTypeChain(
-                        ctx,
-                        recursionGuard: rg,
-                        stack: stack0,
-                        source: source,
-                      ),
-              )
-              .toList() ??
-          [];
-      final prefix = superName.importPrefix;
-      final superPrefix = prefix != null ? '${prefix.name.value()}.' : '';
-      $super =
-          (ctx.visibleTypes[file]!['$superPrefix${superName.name.lexeme}'] ??
-                  (throw CompileError(
-                    'Superclass ${superName.name.lexeme} not found',
-                    source,
-                  )))
-              .copyWith(specifiedTypeArgs: typeParams)
-              .resolveTypeChain(
-                ctx,
-                recursionGuard: rg,
-                stack: stack0,
-                source: source,
-              );
-    } else if (declaration.declaration is EnumDeclaration) {
-      $super = CoreTypes.enumType.ref(ctx);
-    } else if (!declaration.isBridge) {
-      $super = CoreTypes.object.ref(ctx);
-    }
-
-    for (final withName in withNames) {
-      final typeParams =
-          withName.typeArguments?.arguments
-              .map((a) => TypeRef.fromAnnotation(ctx, file, a))
-              .map(
-                (a) => stack.contains(a)
-                    ? a
-                    : a.resolveTypeChain(
-                        ctx,
-                        recursionGuard: rg,
-                        stack: stack0,
-                        source: source,
-                      ),
-              )
-              .toList() ??
-          [];
-      $with.add(
-        ctx.visibleTypes[file]![withName.name.value()]!
-            .copyWith(specifiedTypeArgs: typeParams)
-            .resolveTypeChain(
-              ctx,
-              recursionGuard: rg,
-              stack: stack0,
-              source: source,
-            ),
-      );
-    }
-
-    for (final implementsName in implementsNames) {
-      final typeParams =
-          implementsName.typeArguments?.arguments
-              .map((a) => TypeRef.fromAnnotation(ctx, file, a))
-              .map(
-                (a) => stack.contains(a)
-                    ? a
-                    : a.resolveTypeChain(
-                        ctx,
-                        recursionGuard: rg,
-                        stack: stack0,
-                        source: source,
-                      ),
-              )
-              .toList() ??
-          [];
-      $implements.add(
-        ctx.visibleTypes[file]![implementsName.name.value()]!
-            .copyWith(specifiedTypeArgs: typeParams)
-            .resolveTypeChain(
-              ctx,
-              recursionGuard: rg,
-              stack: stack0,
-              source: source,
-            ),
-      );
-    }
-
-    final resolvedRef = TypeRef(
-      file,
-      name,
-      extendsType: $super,
-      withType: $with,
-      implementsType: $implements,
-      genericParams: generics,
-      resolved: true,
-      boxed: boxed,
-      specifiedTypeArgs: resolvedSpecifiedTypeArgs,
-    );
-
-    for (final $file in ctx.typeRefInverseCache[this]!) {
-      ctx.visibleTypes[$file]![name] ??= resolvedRef;
-    }
-
-    final fileCache = ctx.typeRefCache[file]!;
-    if (fileCache[name] == null || !fileCache[name]!.resolved) {
-      fileCache[name] = resolvedRef.copyWith(boxed: true);
-    }
-
-    return resolvedRef;
-  }
-
-  Set<int> getRuntimeIndices(CompilerContext ctx) {
-    // Record types have no runtime index of their own (see [toRuntimeType]),
-    // they are matched through their `Record` supertype.
-    final ownIndex = ctx.typeRefIndexMap[this];
-    return {
-      if (ownIndex != null || recordFields.isEmpty) ownIndex!,
-      for (final a in allSupertypes) ...a.getRuntimeIndices(ctx),
-    };
-  }
-
-  RuntimeType toRuntimeType(CompilerContext ctx) {
-    // Record types are built ad hoc from their annotation and never get a
-    // runtime type index of their own, so they are represented by `Record`.
-    if (recordFields.isNotEmpty && !ctx.typeRefIndexMap.containsKey(this)) {
-      return CoreTypes.record.ref(ctx).toRuntimeType(ctx);
-    }
-    final ta = [for (final t in specifiedTypeArgs) t.toRuntimeType(ctx)];
-    return RuntimeType(ctx.typeRefIndexMap[this]!, ta);
-  }
-
-  List<TypeRef> get allSupertypes => [
-    ?extendsType,
-    ...implementsType,
-    ...withType,
-  ];
-
-  List<TypeRef> get extendsChain => [
-    ?extendsType,
-    if (extendsType != null) ...extendsType!.extendsChain,
-  ];
-
-  List<List<TypeRef>> getTypeChain(CompilerContext ctx) {
-    final l1extends = extendsType;
-    final l2extends =
-        extendsType?.resolveTypeChain(ctx).getTypeChain(ctx) ?? [];
-    final chain = <List<TypeRef>>[
-      if (l1extends != null && l2extends.isEmpty) [l1extends],
-      ...l2extends,
-    ];
-
-    for (final imp in implementsType.reversed) {
-      if (chain.isEmpty) {
-        chain.add([]);
-      }
-      chain[0].add(imp);
-      final tc = imp.resolveTypeChain(ctx).getTypeChain(ctx);
-      for (var i = 0; i < tc.length; i++) {
-        if (chain.length < i + 2) {
-          chain.add([]);
-        }
-        chain[i + 1].addAll(tc[i]);
-      }
-    }
-
-    for (final w in withType.reversed) {
-      if (chain.isEmpty) {
-        chain.add([]);
-      }
-      chain[0].add(w);
-      final tc = w.resolveTypeChain(ctx).getTypeChain(ctx);
-      for (var i = 0; i < tc.length; i++) {
-        if (chain.length < i + 1) {
-          chain.add([]);
-        }
-        chain[i + 1].addAll(tc[i]);
-      }
-    }
-
-    return [
-      [this],
-      ...chain,
-    ];
-  }
-
-  bool get isUnboxedAcrossFunctionBoundaries =>
-      unboxedAcrossFunctionBoundaries.contains(this) && !nullable;
+    TypeRef slot,
+  ) => ctx.typeSystem.assignmentConversion(this, slot);
 
   /// Checks whether a value of this type can be assigned to the
   /// field of the type [slot]. This is the main check for assignments,
@@ -943,102 +329,40 @@ class TypeRef {
     TypeRef slot, {
     List<TypeRef>? overrideGenerics,
     bool forceAllowDynamic = true,
-  }) {
-    if (forceAllowDynamic &&
-        (this == CoreTypes.dynamic.ref(ctx) ||
-            slot == CoreTypes.dynamic.ref(ctx))) {
-      return true;
-    }
+  }) => ctx.typeSystem.isAssignable(
+    this,
+    slot,
+    overrideGenerics: overrideGenerics,
+    forceAllowDynamic: forceAllowDynamic,
+  );
 
-    if (this == CoreTypes.nullType.ref(ctx)) {
-      return slot.nullable || slot == CoreTypes.nullType.ref(ctx);
-    }
+  /// A copy of this type with nullability set — implemented per variant
+  /// because a nominal's copy carries different data than a record's.
+  TypeRef withNullable(bool nullable);
 
-    final generics = overrideGenerics ?? specifiedTypeArgs;
+  /// Replaces retained type-parameter references anywhere inside this
+  /// type — per-variant: a parameter looks itself up, composites recurse
+  /// into their parts, and nominals recurse into their arguments.
+  TypeRef substituteTypeParameters(Substitution substitutions);
 
-    if (this == slot) {
-      for (var i = 0; i < generics.length; i++) {
-        if (slot.specifiedTypeArgs.length - 1 > i) {
-          if (!generics[i].isAssignableTo(ctx, slot.specifiedTypeArgs[i])) {
-            return false;
-          }
-        }
-      }
-      return true;
-    }
+  /// Replaces every free type-parameter reference inside this type with its
+  /// declared bound (or `dynamic` when unbounded). Callers use this when a
+  /// type leaves the scope that gave those parameters meaning — an
+  /// unconstrained `T` is not a usable type for the caller. [only] scopes
+  /// the lowering to a set of parameters; the rest stay.
+  TypeRef lowerTypeParameters(
+    CompilerContext ctx, {
+    Set<TypeParameterDef>? only,
+    Set<TypeParameterOwnerKind> kinds = const {},
+  }) => ctx.typeSystem.lowerTypeParameters(this, only: only, kinds: kinds);
 
-    for (final type in resolveTypeChain(ctx).allSupertypes) {
-      if (type.isAssignableTo(
-        ctx,
-        slot,
-        overrideGenerics: generics,
-        forceAllowDynamic: false,
-      )) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  TypeRef inheritTypeArgsFrom(CompilerContext ctx, TypeRef prototype) {
-    final prototype0 = prototype.resolveTypeChain(ctx);
-    var i = 0;
-    var gmap = <String, int>{};
-    for (final generic in genericParams) {
-      gmap[generic.name] = i;
-      i++;
-    }
-    var j = 0;
-    var resolvedGenerics = List<TypeRef>.filled(i, CoreTypes.dynamic.ref(ctx));
-    for (final generic in prototype0.genericParams) {
-      if (gmap.containsKey(generic.name)) {
-        resolvedGenerics[gmap[generic.name]!] = prototype0.specifiedTypeArgs[j];
-      }
-      j++;
-    }
-    return resolveTypeChain(ctx).copyWith(specifiedTypeArgs: resolvedGenerics);
-  }
-
-  TypeRef copyWith({
-    int? file,
-    String? name,
-    TypeRef? extendsType,
-    List<TypeRef>? implementsType,
-    List<TypeRef>? withType,
-    List<GenericParam>? genericParams,
-    List<TypeRef>? specifiedTypeArgs,
-    List<RecordParameterType>? recordFields,
-    EvalFunctionType? functionType,
-    bool? boxed,
-    bool? resolved,
-    bool? nullable,
-  }) {
-    return TypeRef(
-      file ?? this.file,
-      name ?? this.name,
-      extendsType: extendsType ?? this.extendsType,
-      implementsType: implementsType ?? this.implementsType,
-      withType: withType ?? this.withType,
-      genericParams: genericParams ?? this.genericParams,
-      specifiedTypeArgs: specifiedTypeArgs ?? this.specifiedTypeArgs,
-      functionType: functionType ?? this.functionType,
-      recordFields: recordFields ?? this.recordFields,
-      boxed: boxed ?? this.boxed,
-      resolved: resolved ?? this.resolved,
-      nullable: nullable ?? this.nullable,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is TypeRef &&
-          runtimeType == other.runtimeType &&
-          (file == other.file || name.startsWith('@record')) &&
-          name == other.name;
-
-  @override
-  int get hashCode => file.hashCode ^ name.hashCode;
+  /// Replaces remaining type-parameter references with `dynamic` — the
+  /// fallback for cyclic bounds. [preserveKinds] keeps parameters whose
+  /// runtime type environment is still available.
+  TypeRef eraseTypeParameters(
+    CompilerContext ctx, {
+    Set<TypeParameterOwnerKind> preserveKinds = const {},
+  }) => ctx.typeSystem.eraseTypeParameters(this, preserveKinds: preserveKinds);
 
   @override
   String toString() {
@@ -1063,287 +387,600 @@ class TypeRef {
 
   static void loadTemporaryTypes(
     CompilerContext ctx,
-    List<TypeParameter>? typeParams, [
+    List<TypeParameter>? typeParams, {
     int? library,
-  ]) {
-    if (typeParams != null) {
-      for (final param in typeParams) {
-        ctx.temporaryTypes[library ?? ctx.library] ??= {};
-        final bound = param.bound;
-        final name = param.name.lexeme;
-        if (bound != null) {
-          ctx.temporaryTypes[library ?? ctx.library]![name] =
-              TypeRef.fromAnnotation(ctx, library ?? ctx.library, bound);
-        } else {
-          ctx.temporaryTypes[library ?? ctx.library]![name] = CoreTypes.dynamic
-              .ref(ctx);
-        }
-      }
-    }
-  }
-}
-
-class RecordParameterType {
-  const RecordParameterType(this.name, this.type, this.isNamed);
-
-  final String? name;
-  final TypeRef type;
-  final bool isNamed;
-
-  @override
-  String toString() {
-    return '$name: ${type.toString()}';
-  }
-}
-
-abstract class ReturnType {
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-  });
-}
-
-class BridgedReturnType implements ReturnType {
-  final BridgeTypeSpec spec;
-  final bool nullable;
-
-  BridgedReturnType(this.spec, this.nullable);
-
-  @override
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
+    TypeParameterOwner? owner,
+    bool resolveBounds = true,
   }) {
-    final rt = TypeRef.fromBridgeTypeRef(ctx, BridgeTypeRef(spec));
-    return AlwaysReturnType(rt, nullable);
+    if (typeParams == null) return;
+    final lib = library ?? ctx.library;
+    final temps = ctx.typeParameterScope(lib);
+    declareTypeParameters(
+      ctx,
+      owner ?? TypeParameterOwner.scope(ctx.currentFunctionId ?? -1),
+      typeParams,
+      temps,
+      resolveBounds ? (bound) => TypeRef.fromAnnotation(ctx, lib, bound) : null,
+    );
   }
 }
 
-class AlwaysReturnType implements ReturnType {
-  const AlwaysReturnType(this.type, this.nullable);
+/// The superclass, mixin, implements, and type-parameter clauses of a
+/// class-like declaration — class, enum, mixin, or class type alias — in one
+/// record. For a mixin the "superclass" is its `on` clause constraint, and for
+/// a class type alias (`class C = S with M`) the clauses come from the alias
+/// itself. Returns nulls for declarations without such clauses.
+(NamedType?, List<NamedType>, List<NamedType>, TypeParameterList?)
+classLikeClauses(Declaration? dec) => switch (dec) {
+  ClassDeclaration(
+    :final extendsClause,
+    :final withClause,
+    :final implementsClause,
+    :final namePart,
+  ) =>
+    (
+      extendsClause?.superclass,
+      withClause?.mixinTypes.toList() ?? const <NamedType>[],
+      implementsClause?.interfaces.toList() ?? const <NamedType>[],
+      namePart.typeParameters,
+    ),
+  EnumDeclaration(
+    :final withClause,
+    :final implementsClause,
+    :final namePart,
+  ) =>
+    (
+      null,
+      withClause?.mixinTypes.toList() ?? const <NamedType>[],
+      implementsClause?.interfaces.toList() ?? const <NamedType>[],
+      namePart.typeParameters,
+    ),
+  MixinDeclaration(
+    :final onClause,
+    :final implementsClause,
+    :final typeParameters,
+  ) =>
+    (
+      onClause?.superclassConstraints.firstOrNull,
+      const <NamedType>[],
+      implementsClause?.interfaces.toList() ?? const <NamedType>[],
+      typeParameters,
+    ),
+  ClassTypeAlias(
+    :final superclass,
+    :final withClause,
+    :final implementsClause,
+    :final typeParameters,
+  ) =>
+    (
+      superclass,
+      withClause.mixinTypes.toList(),
+      implementsClause?.interfaces.toList() ?? const <NamedType>[],
+      typeParameters,
+    ),
+  ExtensionTypeDeclaration(:final implementsClause, :final namePart) => (
+    null,
+    const <NamedType>[],
+    implementsClause?.interfaces.toList() ?? const <NamedType>[],
+    namePart.typeParameters,
+  ),
+  _ => (null, const <NamedType>[], const <NamedType>[], null),
+};
 
-  factory AlwaysReturnType.fromAnnotation(
-    CompilerContext ctx,
-    int library,
-    TypeAnnotation? typeAnnotation,
-    TypeRef? fallback,
-  ) {
-    final rt = typeAnnotation;
-    if (rt != null) {
-      return AlwaysReturnType(
-        TypeRef.fromAnnotation(ctx, library, rt),
-        rt.question != null,
-      );
-    } else {
-      return AlwaysReturnType(fallback, true);
-    }
+/// Normalizes a parsed constructor name: `.new` names the unnamed
+/// constructor, whose internal name is the empty string.
+String ctorNameOf(String? name) => name == 'new' ? '' : name ?? '';
+
+/// Splits an instance-creation's type head into the class-name key and the
+/// constructor selector. The analyzer represents `p.C()`, `p.C.n()`, and
+/// `C.n()` alike as `NamedType(importPrefix: first, name: second)` plus an
+/// optional trailing selector, so whether the first segment is an import
+/// prefix (vs. the class itself) is decided by [ctx]'s visible declarations.
+(String typeName, String ctorName) splitConstructorTypeName(
+  CompilerContext ctx,
+  int library,
+  NamedType type,
+  String? trailingSelector,
+) {
+  final ctorName = ctorNameOf(trailingSelector);
+  final prefix = type.importPrefix;
+  if (prefix != null &&
+      ctx.visibleDeclarations[library]?[prefix.name.lexeme]?.children != null) {
+    // `prefix.C.new`: trailing selector already folded into [ctorName].
+    return ('${prefix.name.lexeme}.${type.name.lexeme}', ctorName);
   }
-
-  factory AlwaysReturnType.fromInstanceMethod(
-    CompilerContext ctx,
-    TypeRef type,
-    String method,
-    TypeRef? fallback,
-  ) {
-    final m = resolveInstanceMethod(ctx, type, method);
-    if (m.isBridge) {
-      return AlwaysReturnType(
-        TypeRef.fromBridgeAnnotation(ctx, m.bridge!.functionDescriptor.returns),
-        true,
-      );
+  if (prefix != null) {
+    // `C.new` parses `C` as the prefix and `new` as the type name.
+    if (type.name.lexeme == 'new') {
+      return (prefix.name.lexeme, '');
     }
-    return AlwaysReturnType.fromAnnotation(
-      ctx,
-      type.file,
-      m.declaration!.returnType,
-      fallback,
+    return (prefix.name.lexeme, type.name.lexeme);
+  }
+  return (type.name.lexeme, ctorName);
+}
+
+/// A compiler-only omitted context component. It never denotes a value's
+/// static or runtime type and is completed after upward inference.
+final class UnknownTypeRef extends TypeRef {
+  const UnknownTypeRef._() : super(nullable: false);
+
+  static const instance = UnknownTypeRef._();
+
+  @override
+  UnknownTypeRef withNullable(bool nullable) => this;
+
+  @override
+  UnknownTypeRef substituteTypeParameters(Substitution substitutions) => this;
+}
+
+/// A nominal type — `C<T...>` over its [TypeDecl]. Core types such as
+/// `dynamic`, `void`, and `Never` also use their declaration's core spec.
+final class InterfaceTypeRef extends TypeRef {
+  InterfaceTypeRef(
+    this.decl, {
+    List<TypeRef> arguments = const [],
+    super.nullable = false,
+  }) : arguments = List.unmodifiable(arguments);
+
+  final TypeDecl decl;
+
+  /// Empty means a raw use — `Future` acts as `Future<dynamic>` in both
+  /// directions of assignability, exactly as the legacy empty
+  /// `specifiedTypeArgs` did.
+  final List<TypeRef> arguments;
+
+  /// The declaring library.
+  int get file => decl.library;
+
+  /// The declaration's simple name.
+  String get name => decl.name;
+
+  /// [arguments] through the nominal view.
+  List<TypeRef> get typeArguments => arguments;
+
+  InterfaceTypeRef copyWith({
+    TypeDecl? decl,
+    List<TypeRef>? arguments,
+    bool? nullable,
+  }) => InterfaceTypeRef(
+    decl ?? this.decl,
+    arguments: arguments ?? this.arguments,
+    nullable: nullable ?? this.nullable,
+  );
+
+  @override
+  InterfaceTypeRef withNullable(bool nullable) =>
+      nullable == this.nullable ? this : copyWith(nullable: nullable);
+
+  @override
+  TypeRef substituteTypeParameters(Substitution substitutions) {
+    if (substitutions.isEmpty || arguments.isEmpty) return this;
+    return copyWith(
+      arguments: [
+        for (final argument in arguments)
+          argument.substituteTypeParameters(substitutions),
+      ],
     );
   }
 
-  factory AlwaysReturnType.fromStaticMethod(
-    CompilerContext ctx,
-    TypeRef type,
-    String method,
-    TypeRef? fallback,
-  ) {
-    final m = resolveStaticMethod(ctx, type, method);
-    if (m.isBridge) {
-      if (m.bridge is! BridgeMethodDef) {
-        return AlwaysReturnType(CoreTypes.dynamic.ref(ctx), true);
-      }
-      final fn = (m.bridge as BridgeMethodDef).functionDescriptor;
-      return AlwaysReturnType(
-        TypeRef.fromBridgeAnnotation(ctx, fn.returns),
-        fn.returns.nullable,
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InterfaceTypeRef &&
+          nullable == other.nullable &&
+          _sameDecl(decl, other.decl) &&
+          _listEquals(arguments, other.arguments);
+
+  @override
+  late final int hashCode = Object.hash(
+    decl.library,
+    decl.name,
+    nullable,
+    Object.hashAll(arguments),
+  );
+}
+
+/// Whether two declarations name the same nominal type — the registry
+/// shares instances, so identity is the fast path; library + name is the
+/// ground truth.
+bool _sameDecl(TypeDecl a, TypeDecl b) =>
+    identical(a, b) || (a.library == b.library && a.name == b.name);
+
+/// Whether two types name the same declaration — nominal identity only,
+/// ignoring nullability and arguments. This is what the legacy `==` and
+/// `hasSameDeclarationAs` meant for non-parameter types.
+bool sameDeclaration(TypeRef a, TypeRef b) {
+  if (a.isTypeParameter || b.isTypeParameter) {
+    return a is TypeParameterTypeRef &&
+        b is TypeParameterTypeRef &&
+        a.parameter == b.parameter;
+  }
+  final da = nominalDeclOf(a);
+  final db = nominalDeclOf(b);
+  if (da != null && db != null) {
+    return _sameDecl(da, db);
+  }
+  // Decl-less shapes match by canonical name within the same library —
+  // records by shape, extension namespaces by (library, name).
+  return a.runtimeType == b.runtimeType && a.file == b.file && a.name == b.name;
+}
+
+/// The nesting depth of a type's argument tree — `F<F<int>>` is 2,
+/// unparameterized types are 0. Bounds how deep instantiated supertypes
+/// may grow during type-table emission.
+int typeArgumentDepth(TypeRef type) {
+  var depth = 0;
+  for (final argument in interfaceArgumentsOf(type)) {
+    final argumentDepth = typeArgumentDepth(argument) + 1;
+    if (argumentDepth > depth) depth = argumentDepth;
+  }
+  return depth;
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// A type-parameter reference — `T` inside the scope that declared it.
+/// The shared [TypeParameterDef] is the identity; [typeParameterBound]
+/// reads the def's bound so copies stay live as bounds resolve.
+final class TypeParameterTypeRef extends TypeRef {
+  TypeParameterTypeRef(
+    this.parameter, {
+    super.nullable = false,
+    int? file,
+    this.promotedBound,
+  }) : _file = file;
+
+  /// The declared parameter — its owner and index are the identity, its
+  /// bound resolves on the def after seeding.
+  final TypeParameterDef parameter;
+
+  /// The promotion intersection: `x is S` on a `X`-typed local narrows the
+  /// value to `X & S` — the declared parameter keeps its identity (so `X &
+  /// A` still binds and compares as `X`) while bound-aware consumers
+  /// (flatten, member lookup, subtype checks) see [promotedBound]. Always
+  /// null on refs manufactured from declarations — only promotion sets it.
+  final TypeRef? promotedBound;
+
+  /// The bound the value is known to satisfy — the promotion when present,
+  /// else the declared bound.
+  TypeRef? get effectiveBound => promotedBound ?? parameter.bound;
+
+  /// An explicit library override — the owner library otherwise.
+  final int? _file;
+
+  /// The owner library.
+  int get file => _file ?? parameter.owner.library;
+
+  /// The parameter's declared name.
+  String get name => parameter.name;
+
+  TypeParameterTypeRef copyWith({bool? nullable, TypeRef? promotedBound}) =>
+      TypeParameterTypeRef(
+        parameter,
+        nullable: nullable ?? this.nullable,
+        file: _file,
+        promotedBound: promotedBound ?? this.promotedBound,
       );
-    }
-    final d = m.declaration!;
-    if (d is ConstructorDeclaration) {
-      return AlwaysReturnType(type, false);
-    }
-    return AlwaysReturnType.fromAnnotation(
-      ctx,
-      type.file,
-      (d as MethodDeclaration).returnType,
-      fallback,
+
+  @override
+  TypeParameterTypeRef withNullable(bool nullable) =>
+      nullable == this.nullable ? this : copyWith(nullable: nullable);
+
+  @override
+  TypeRef substituteTypeParameters(Substitution substitutions) {
+    final replacement = substitutions[parameter];
+    if (replacement == null) return this;
+    return replacement.withNullable(nullable || replacement.nullable);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TypeParameterTypeRef &&
+          nullable == other.nullable &&
+          parameter == other.parameter &&
+          promotedBound == other.promotedBound;
+
+  @override
+  late final int hashCode = Object.hash(parameter, nullable, promotedBound);
+}
+
+/// A record type — `(<T...>, {name: T...})`. The canonical `@record`
+/// name is derived from
+/// [positional]/[named] at construction so unported readers keep working.
+final class RecordTypeRef extends TypeRef {
+  factory RecordTypeRef(
+    List<TypeRef> positional,
+    Map<String, TypeRef> named, {
+    bool nullable = false,
+  }) {
+    final sorted = _sortedByName(named);
+    return RecordTypeRef._(
+      List.unmodifiable(positional),
+      Map.unmodifiable(sorted),
+      _canonicalName(positional, sorted),
+      nullable: nullable,
     );
   }
 
-  static AlwaysReturnType? fromInstanceMethodOrBuiltin(
-    CompilerContext ctx,
-    TypeRef type,
-    String method,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-    bool $static = false,
-  }) {
-    final resolvedType = type.resolveTypeChain(ctx);
-    final knownType = resolvedType.extendsType == CoreTypes.enumType.ref(ctx)
-        ? CoreTypes.enumType.ref(ctx)
-        : resolvedType;
-    if (!$static &&
-        getKnownMethods(ctx)[knownType] != null &&
-        getKnownMethods(ctx)[knownType]!.containsKey(method)) {
-      final knownMethod = getKnownMethods(ctx)[knownType]![method]!;
-      final returnType = knownMethod.returnType;
-      if (returnType == null) {
-        return null;
-      }
-      return returnType.toAlwaysReturnType(
-        ctx,
-        knownType,
-        argTypes,
-        namedArgTypes,
-        typeArgs: typeArgs,
-      );
-    }
-
-    if (type == CoreTypes.dynamic.ref(ctx)) {
-      return AlwaysReturnType(CoreTypes.dynamic.ref(ctx), true);
-    }
-
-    return $static
-        ? AlwaysReturnType.fromStaticMethod(
-            ctx,
-            type,
-            method,
-            CoreTypes.dynamic.ref(ctx),
-          )
-        : AlwaysReturnType.fromInstanceMethod(
-            ctx,
-            type,
-            method,
-            CoreTypes.dynamic.ref(ctx),
-          );
-  }
-
-  final TypeRef? type;
-  final bool nullable;
-
-  @override
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-  }) {
-    return this;
-  }
-}
-
-class ParameterTypeDependentReturnType implements ReturnType {
-  const ParameterTypeDependentReturnType(
-    this.map, {
-    this.paramIndex,
-    this.paramName,
-    this.fallback,
+  RecordTypeRef._(
+    this.positional,
+    this.named,
+    this.name, {
+    super.nullable = false,
   });
 
-  final int? paramIndex;
-  final String? paramName;
-  final Map<TypeRef, AlwaysReturnType> map;
-  final AlwaysReturnType? fallback;
+  /// Positional fields in declaration order.
+  final List<TypeRef> positional;
 
-  @override
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-  }) {
-    AlwaysReturnType? resolvedType;
-    if (paramIndex != null) {
-      resolvedType = map[argTypes[paramIndex!]];
-    } else if (paramName != null) {
-      resolvedType = map[namedArgTypes[paramName]];
-    }
+  /// Named fields in canonical (name-sorted) order.
+  final Map<String, TypeRef> named;
 
-    if (resolvedType == null) {
-      return fallback;
-    }
-    return resolvedType;
-  }
-}
-
-class TargetTypeArgDependentReturnType implements ReturnType {
-  const TargetTypeArgDependentReturnType(this.typeArgIndex);
-
-  final int typeArgIndex;
-
-  @override
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-  }) {
-    return AlwaysReturnType(targetType!.specifiedTypeArgs[typeArgIndex], false);
-  }
-}
-
-class TypeArgDependentReturnType implements ReturnType {
-  const TypeArgDependentReturnType(this.typeArgIndex);
-
-  final int typeArgIndex;
-
-  @override
-  AlwaysReturnType? toAlwaysReturnType(
-    CompilerContext ctx,
-    TypeRef? targetType,
-    List<TypeRef?> argTypes,
-    Map<String, TypeRef?> namedArgTypes, {
-    List<TypeRef> typeArgs = const [],
-  }) {
-    return AlwaysReturnType(typeArgs[typeArgIndex], false);
-  }
-}
-
-class GenericParam {
-  const GenericParam(this.name, this.extendsType);
-
+  /// The canonical `@record` name.
   final String name;
-  final TypeRef? extendsType;
+
+  /// Records own no library — nominal file lookups answer -1.
+  int get file => -1;
+
+  @override
+  RecordTypeRef withNullable(bool nullable) => nullable == this.nullable
+      ? this
+      : RecordTypeRef(positional, named, nullable: nullable);
+
+  @override
+  TypeRef substituteTypeParameters(Substitution substitutions) {
+    if (substitutions.isEmpty) return this;
+    return RecordTypeRef(
+      [
+        for (final type in positional)
+          type.substituteTypeParameters(substitutions),
+      ],
+      {
+        for (final entry in named.entries)
+          entry.key: entry.value.substituteTypeParameters(substitutions),
+      },
+      nullable: nullable,
+    );
+  }
+
+  /// The canonical `@record` name: positionals in order, then named
+  /// fields sorted — the single identity every record producer shares.
+  static String _canonicalName(
+    List<TypeRef> positional,
+    Map<String, TypeRef> named,
+  ) {
+    final name = StringBuffer('@record<');
+    var first = true;
+    void comma() {
+      if (first) {
+        first = false;
+      } else {
+        name.write(',');
+      }
+    }
+
+    for (final field in positional) {
+      comma();
+      name.write('$field');
+    }
+    if (named.isNotEmpty) {
+      comma();
+      name.write('{');
+      var i = 0;
+      for (final entry in named.entries) {
+        if (i > 0) name.write(',');
+        name.write('${entry.key}:${entry.value}');
+        i++;
+      }
+      name.write('}');
+    }
+    name.write('>');
+    return name.toString();
+  }
+
+  static Map<String, TypeRef> _sortedByName(Map<String, TypeRef> named) {
+    final entries = named.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return {for (final entry in entries) entry.key: entry.value};
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecordTypeRef &&
+          nullable == other.nullable &&
+          _listEquals(positional, other.positional) &&
+          _mapEquals(named, other.named);
+
+  @override
+  late final int hashCode = Object.hash(
+    name,
+    nullable,
+    Object.hashAll(positional),
+    Object.hashAll(named.entries),
+  );
+}
+
+bool _mapEquals<K, V>(Map<K, V> a, Map<K, V> b) {
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// A function type — `R Function<P...>(positional..., {name: T...})`.
+/// The `Function` declaration stays attached so supertypes
+/// (`Function <: Object`) resolve as before.
+final class FunctionTypeRef extends TypeRef {
+  FunctionTypeRef(this.signature, {required this.decl, super.nullable = false});
+
+  final FunctionSignature signature;
+
+  final TypeDecl decl;
+
+  /// The declaring library.
+  int get file => decl.library;
+
+  /// The declaration's simple name.
+  String get name => decl.name;
+
+  FunctionTypeRef copyWith({
+    FunctionSignature? signature,
+    TypeDecl? decl,
+    bool? nullable,
+  }) => FunctionTypeRef(
+    signature ?? this.signature,
+    decl: decl ?? this.decl,
+    nullable: nullable ?? this.nullable,
+  );
+
+  @override
+  FunctionTypeRef withNullable(bool nullable) =>
+      nullable == this.nullable ? this : copyWith(nullable: nullable);
+
+  @override
+  TypeRef substituteTypeParameters(Substitution substitutions) {
+    if (substitutions.isEmpty) return this;
+    final s = signature;
+    // This signature binds its own parameters; an outer substitution cannot
+    // replace them. Changed bounds require a fresh binder shared by all refs.
+    if (s.typeParameters.any(substitutions.bindings.containsKey)) {
+      substitutions = Substitution.of({
+        for (final entry in substitutions.bindings.entries)
+          if (!s.typeParameters.contains(entry.key)) entry.key: entry.value,
+      });
+      if (substitutions.isEmpty) return this;
+    }
+    var parameters = s.typeParameters;
+    if (parameters.any(
+      (parameter) =>
+          parameter.bound?.substituteTypeParameters(substitutions) !=
+          parameter.bound,
+    )) {
+      final owner = TypeParameterOwner.fresh(parameters.first.owner);
+      parameters = [
+        for (final parameter in parameters)
+          TypeParameterDef(owner, parameter.index, parameter.name),
+      ];
+      substitutions = substitutions.extend(
+        Substitution.of({
+          for (var i = 0; i < parameters.length; i++)
+            s.typeParameters[i]: TypeParameterTypeRef(parameters[i]),
+        }),
+      );
+      for (var i = 0; i < parameters.length; i++) {
+        parameters[i].bound = s.typeParameters[i].bound
+            ?.substituteTypeParameters(substitutions);
+      }
+    }
+    return copyWith(
+      signature: FunctionSignature(
+        typeParameters: parameters,
+        positional: [
+          for (final type in s.positional)
+            type.substituteTypeParameters(substitutions),
+        ],
+        requiredPositional: s.requiredPositional,
+        named: {
+          for (final entry in s.named.entries)
+            entry.key: (
+              type: entry.value.type.substituteTypeParameters(substitutions),
+              required: entry.value.required,
+            ),
+        },
+        returnType: s.returnType.substituteTypeParameters(substitutions),
+      ),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FunctionTypeRef &&
+          nullable == other.nullable &&
+          signature == other.signature;
+
+  @override
+  late final int hashCode = Object.hash(signature, nullable);
+}
+
+/// The nominal view of a [TypeRef] — which library declared it and what
+/// it's called. Every variant answers these as classifications over the
+/// sealed set, not shared fields (a record's library is -1, its name the
+/// canonical `@record`). Declarations and arguments are NOT here:
+/// [nominalDeclOf] and [interfaceArgumentsOf] narrow explicitly.
+extension TypeRefNominal on TypeRef {
+  /// The declaring library — the declaration's library for interface and
+  /// function types, the owner library for type parameters, and -1 for
+  /// records.
+  int get file => switch (this) {
+    UnknownTypeRef() => -1,
+    InterfaceTypeRef ref => ref.file,
+    FunctionTypeRef ref => ref.file,
+    TypeParameterTypeRef ref => ref.file,
+    RecordTypeRef() => -1,
+  };
+
+  /// The simple name — the declaration's name, the parameter's name for
+  /// type parameters, and the canonical `@record` name for records.
+  String get name => switch (this) {
+    UnknownTypeRef() => '_',
+    InterfaceTypeRef ref => ref.name,
+    FunctionTypeRef ref => ref.name,
+    TypeParameterTypeRef ref => ref.name,
+    RecordTypeRef ref => ref.name,
+  };
+}
+
+/// The declaration [type] names when it's a nominal type — null for
+/// type parameters and records. (The former `TypeRefNominal.decl` getter,
+/// removed so callers opt into the nominal narrowing by name.)
+TypeDecl? nominalDeclOf(TypeRef? type) => switch (type) {
+  InterfaceTypeRef(:final decl) || FunctionTypeRef(:final decl) => decl,
+  _ => null,
+};
+
+/// [InterfaceTypeRef.arguments] when [type] is an interface type, empty
+/// otherwise — the explicit narrowing the removed `TypeRefNominal
+/// .typeArguments` hid: callers opt into interface arguments by name.
+List<TypeRef> interfaceArgumentsOf(TypeRef type) =>
+    type is InterfaceTypeRef ? type.arguments : const <TypeRef>[];
+
+/// Maps each parameter of [typeParameters] to a resolvable [TypeRef] belonging
+/// to the declaring class `file:name` — the scope in which clause types like
+/// `extends C<T>` and parameter bounds are resolved.
+Map<String, TypeRef> classTypeParameterRefs(
+  CompilerContext ctx,
+  int file,
+  String name,
+  TypeParameterList? typeParameters,
+) {
+  final scope = <String, TypeRef>{};
+  declareTypeParameters(
+    ctx,
+    TypeParameterOwner(TypeParameterOwnerKind.classLike, file, name),
+    typeParameters?.typeParameters ?? const <TypeParameter>[],
+    scope,
+  );
+  return scope;
 }
 
 extension Refify on BridgeTypeSpec {
-  TypeRef ref(
+  InterfaceTypeRef ref(
     CompilerContext ctx, [
     List<BridgeTypeAnnotation> typeArgs = const [],
   ]) {
-    final res = TypeRef.fromBridgeTypeRef(ctx, BridgeTypeRef(this, typeArgs));
-    if (library == 'dart:core') {
-      dartCoreFile = res.file;
-    }
-    return res;
+    return ctx.types.bySpec(this).instantiate([
+      for (final arg in typeArgs) TypeRef.fromBridgeAnnotation(ctx, arg),
+    ]);
   }
 }

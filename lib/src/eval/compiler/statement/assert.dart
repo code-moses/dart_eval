@@ -9,14 +9,17 @@ import 'package:dart_eval/src/eval/compiler/type.dart';
 StatementInfo compileAssertStatement(
   AssertStatement s,
   CompilerContext ctx,
-  AlwaysReturnType? expectedReturnType,
+  TypeRef? expectedReturnType,
 ) {
   final cond = compileExpression(s.condition, ctx);
-  final msg = s.message != null
-      ? compileExpression(s.message!, ctx)
-      : BuiltinValue().push(ctx);
+  final message = s.message;
+  doAssert(
+    ctx,
+    cond,
+    message: message == null
+        ? (ctx) => BuiltinValue().push(ctx)
+        : (ctx) => compileExpression(message, ctx),
+  );
 
-  doAssert(ctx, cond, msg);
-
-  return StatementInfo(-1);
+  return StatementInfo();
 }

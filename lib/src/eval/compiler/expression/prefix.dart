@@ -1,21 +1,25 @@
+import 'package:dart_eval/src/eval/ir/alu.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/builtins.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
-import 'package:dart_eval/src/eval/compiler/expression/as.dart';
-import 'package:dart_eval/src/eval/compiler/helpers/invoke.dart';
+import 'package:dart_eval/src/eval/compiler/expression/null_aware.dart';
+import 'package:dart_eval/src/eval/compiler/helpers/conversion.dart';
+import 'package:dart_eval/src/eval/compiler/backend/representation.dart';
 import 'package:dart_eval/src/eval/compiler/reference.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
-import 'package:dart_eval/src/eval/runtime/runtime.dart';
 
 import '../errors.dart';
 import 'expression.dart';
+import '../invocation/resolver.dart';
+import 'index.dart';
 
 const _opMap = {
   TokenType.MINUS: '-',
   TokenType.BANG: '!',
+  TokenType.TILDE: '~',
   TokenType.PLUS_PLUS: '+',
   TokenType.MINUS_MINUS: '-',
 };
@@ -31,77 +35,114 @@ Variable compilePrefixExpression(
       (throw CompileError('Unknown unary operator ${e.operator.type}'));
 
   if ([TokenType.PLUS_PLUS, TokenType.MINUS_MINUS].contains(e.operator.type)) {
-    final V = compileExpressionAsReference(e.operand, ctx);
-    final L = V.getValue(ctx);
-    return _handleDoubleOperands(e, ctx, V, L);
-  }
-
-  final V = compileExpression(e.operand, ctx, bound);
-
-  if (method == '-' &&
-      V.type != CoreTypes.int.ref(ctx) &&
-      V.type != CoreTypes.double.ref(ctx)) {
-    if (V.type == CoreTypes.dynamic.ref(ctx) ||
-        V.type.isAssignableTo(ctx, CoreTypes.num.ref(ctx))) {
-      // Dispatch to the num 'unary-' operator at runtime
-      return V.boxIfNeeded(ctx).invoke(ctx, 'unary-', []).result;
-    }
-    throw CompileError(
-      'Unary prefix "-" is currently only supported for ints and doubles (type: ${V.type})',
-      e,
-    );
-  } else if (method == '!' && V.type != CoreTypes.bool.ref(ctx)) {
-    if (V.type != CoreTypes.dynamic.ref(ctx)) {
-      throw CompileError(
-        'Unary prefix "!" is only supported for bool and dynamic (type: ${V.type})',
-        e,
+    // `++a?.b`, `++a?[i]`: a null target nulls the whole expression.
+    final operand = e.operand;
+    if (operand is IndexExpression && isNullShortedSelector(operand)) {
+      final target = operand.isCascaded
+          ? ctx.cascadeTarget!
+          : compileExpression(operand.realTarget, ctx);
+      return emitNullGuard(
+        ctx,
+        target,
+        (t) => _handleDoubleOperands(
+          e,
+          ctx,
+          compileIndexReference(operand, ctx, t),
+        ),
+        source: e,
       );
     }
-    // As in Dart, a dynamic operand must be a bool at runtime
-    final boxed = V.boxIfNeeded(ctx);
-    final boolType = CoreTypes.bool.ref(ctx);
-    typeTestAndAssert(ctx, boxed, boolType);
-    return boxed
-        .copyWith(type: boolType.copyWith(boxed: true))
-        .invoke(ctx, method, [])
-        .result;
+    if (operand is PropertyAccess && isNullShortedSelector(operand)) {
+      final target = operand.isCascaded
+          ? ctx.cascadeTarget!
+          : compileExpression(operand.realTarget, ctx);
+      return emitNullGuard(
+        ctx,
+        target,
+        (t) => _handleDoubleOperands(
+          e,
+          ctx,
+          IdentifierReference(t, operand.propertyName.name),
+        ),
+        source: e,
+      );
+    }
+    final V = compileExpressionAsReference(e.operand, ctx);
+    return _handleDoubleOperands(e, ctx, V);
+  }
+
+  // `!e`'s operand has context type bool regardless of the outer bound.
+  final V = compileExpression(
+    e.operand,
+    ctx,
+    method == '!' ? CoreTypes.bool.ref(ctx) : bound,
+  );
+  final isDynamic = V.type.isSpec(CoreTypes.dynamic);
+
+  if (method == '!' && !isDynamic && !V.type.isSpec(CoreTypes.bool)) {
+    throw CompileError(
+      'Unary prefix "!" is currently only supported for bools (type: ${V.type})',
+      e,
+    );
   }
 
   if (method == "!") {
-    return V.invoke(ctx, method, []).result;
+    final boolean = convertForAssignment(
+      ctx,
+      V,
+      CoreTypes.bool.ref(ctx),
+      representation: MachineRepresentation.boolean,
+      source: e.operand,
+      description: 'Operand of ! must be boolean',
+    );
+    return CallResolver(ctx).invokeOperator(boolean, method, []).result;
   }
 
-  return _zeroForType(V.type, ctx).push(ctx).invoke(ctx, method, [V]).result;
+  // Nullary `operator -` is keyed `unary-` in member tables, matching the
+  // analyzer's element name.
+  final member = method == '-' ? 'unary-' : method;
+
+  if (isDynamic) return CallResolver(ctx).invokeOperator(V, member, []).result;
+
+  // `~x` and `-x` on user types call the nullary operators `~` and `-`
+  // directly; native ints/doubles negate in place (`-(0.0)` is `-0.0`,
+  // which a `0 - x` rewrite would lose).
+  if (method == '-' &&
+      (V.type.isSpec(CoreTypes.int) || V.type.isSpec(CoreTypes.double))) {
+    final operand = V.unboxIfNeeded(ctx, false);
+    return Variable.ssa(
+      ctx,
+      Negate(ctx.svar('numeric_result'), operand.ssa),
+      operand.type,
+      rep: operand.rep,
+    );
+  }
+  if (method == '~' || method == '-') {
+    return CallResolver(ctx).invokeOperator(V, member, []).result;
+  }
+
+  return CallResolver(
+    ctx,
+  ).invokeOperator(_zeroForType(V.type, ctx).push(ctx), method, [V]).result;
 }
 
 BuiltinValue _zeroForType(TypeRef type, CompilerContext ctx) =>
-    type == CoreTypes.int.ref(ctx)
+    type.isSpec(CoreTypes.int)
     ? BuiltinValue(intval: 0)
     : BuiltinValue(doubleval: 0.0);
 
-BuiltinValue _oneForType(TypeRef type, CompilerContext ctx) =>
-    type == CoreTypes.int.ref(ctx)
-    ? BuiltinValue(intval: 1)
-    : BuiltinValue(doubleval: 1.0);
+BuiltinValue _incrementValue() => BuiltinValue(intval: 1);
 
 Variable _handleDoubleOperands(
   PrefixExpression e,
   CompilerContext ctx,
   Reference V,
-  Variable L,
 ) {
-  var l = L;
+  final L = V.getValue(ctx);
+  final l = L.copyIntoFreshSlot(ctx, 'operand');
 
-  // `l` is a copy of L's slot, so it shares L's representation.
-  l = Variable.alloc(ctx, L.type, boxed: L.type.boxed);
-  ctx.pushOp(PushNull.make(), PushNull.LEN);
-  ctx.pushOp(
-    CopyValue.make(l.scopeFrameOffset, L.scopeFrameOffset),
-    CopyValue.LEN,
-  );
-
-  final result = l.invoke(ctx, _opMap[e.operator.type]!, [
-    _oneForType(l.type, ctx).push(ctx),
+  final result = CallResolver(ctx).invokeOperator(l, _opMap[e.operator.type]!, [
+    _incrementValue().push(ctx),
   ]).result;
 
   return V.setValue(ctx, result);

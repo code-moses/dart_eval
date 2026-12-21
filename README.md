@@ -1,214 +1,8 @@
-[![Build status](https://img.shields.io/github/actions/workflow/status/ethanblake4/dart_eval/dart.yml?branch=master)](https://github.com/ethanblake4/dart_eval/actions/workflows/dart.yml)
+[![Build status](https://img.shields.io/github/actions/workflow/status/ethanblake4/dart_eval/dart.yml?branch=main)](https://github.com/ethanblake4/dart_eval/actions/workflows/dart.yml)
 [![License: BSD-3](https://img.shields.io/badge/license-BSD3-purple.svg)](https://opensource.org/licenses/BSD-3-Clause)
 [![Web example](https://img.shields.io/badge/web-example-blue.svg)](https://ethanblake.xyz/evalpad)
 [![Star on Github](https://img.shields.io/github/stars/ethanblake4/dart_eval?logo=github&colorB=orange&label=stars)](https://github.com/ethanblake4/dart_eval)
-[![Github-sponsors](https://img.shields.io/badge/sponsor-30363D?logo=GitHub-Sponsors&logoColor=#EA4AAA)](https://github.com/sponsors/ethanblake4)
-
-> ## About this fork
->
-> This fork ([code-moses/dart_eval](https://github.com/code-moses/dart_eval)) is ahead of
-> [ethanblake4/dart_eval](https://github.com/ethanblake4/dart_eval) by the following changes:
->
-> **Opt-in features**
-> - `Compiler.softNullableCasts`: C#-style soft casts — when enabled, a failed cast to a
->   *nullable* type (`myValue as MyType?`) evaluates to null instead of throwing, composing
->   with `??` and `?.`. Casts to non-nullable types remain strict. Defaults to off (standard
->   Dart semantics).
-> - `Compiler.softNumericCasts`: tolerant numeric casts — when enabled, an `as int` or
->   `as double` cast converts numeric values instead of throwing: `myInt as double` yields
->   `myInt.toDouble()`, `myDouble as int` truncates via `toInt()`. Also applies to
->   `dynamic`/`Object`-typed values holding a num at runtime. Null and non-numeric values
->   still throw a TypeError (unless the target is nullable, which accepts null, or
->   `softNullableCasts` applies). Defaults to off (standard Dart semantics).
-> - `Compiler.verifyBoxing`: debugging aid that emits runtime assertions at every
->   concrete-typed box/unbox transition, so box-state drift between the compiler's belief and
->   the actual runtime representation fails fast at the offending op instead of surfacing as a
->   distant type error. Defaults to off.
->
-> **Dynamic dispatch & method invocation fixes**
-> - Method calls on `dynamic` receivers no longer pass the receiver as the first argument to
->   builtin methods (e.g. `s.split(":")` splitting by the receiver itself)
-> - Operators on interpreted classes (e.g. `Vec(1) + Vec(2)`) invoke with the correct target
-> - Arguments are boxed across dynamic dispatch boundaries; missing optional arguments are
->   null-padded (`l.sort()`, `join()`, `toList()` on dynamic receivers)
-> - Explicit `.call()` on functions compiles; unary minus works on `num`/`dynamic` operands
-> - `dynamic`-typed values holding functions can be invoked (e.g. a closure returned from
->   another closure: `mul(3)(4)`); the static-vs-dynamic dispatch decision is derived once at
->   variable construction instead of being re-derived inconsistently at call sites
-> - Invoking a missing method on a `dynamic` receiver throws a catchable `NoSuchMethodError`
->   (matching Dart) instead of crashing the interpreter with a host error
-> - `!` accepts `dynamic` operands (`dynamic d = true; !d`), testing for `bool` at runtime and
->   throwing a TypeError otherwise, as Dart does; previously a compile error ("Unary prefix `!`
->   is currently only supported for bools")
->
-> **Null safety & nullability fixes**
-> - `as`/`is` respect nullability (`null as String?`, `null is String?`); `as` no longer
->   crashes on unboxed values
-> - Casting a nullable value to its non-nullable counterpart (`myNullableStr as String`)
->   performs the runtime null test and throws on null, instead of passing the value through
->   unchecked
-> - `==`/`!=` never invoke a user-defined `operator ==` with a null operand (Dart semantics)
-> - Null-aware access on unboxed nullable receivers, chained null-aware operators
->   (`s?.trim()?.length`), string interpolation of null values, and the null-aware spread
->   operator (`...?`) all work correctly
-> - Null-shorting: a `?.` or `?[` makes the rest of its selector chain null, not only its own
->   link, so `m['x']?.toString().trim()` and `s?.trim().length` are null for a null receiver
->   (previously `.trim()`/`.length` then ran on null and threw `NoSuchMethodError`). The
->   receiver is evaluated once; parentheses end the chain, as in Dart
->
-> **Expression fixes**
-> - Conditional (ternary) expressions: consistent boxing across branches and correct results
->   when nested
-> - Null-coalescing with `toString()` and nested loop runtime flow corruption (pre-session
->   fixes, [#298](https://github.com/ethanblake4/dart_eval/pull/298)/[#299](https://github.com/ethanblake4/dart_eval/pull/299))
->
-> **Runtime & memory fixes**
-> - Closures created in loops capture loop variables per iteration instead of observing the
->   final/reused slot value ([#269](https://github.com/ethanblake4/dart_eval/issues/269))
-> - Large collection literals no longer overflow the fixed-size runtime frame
->   ([#297](https://github.com/ethanblake4/dart_eval/issues/297))
-> - Index assignment on `dynamic` receivers, e.g. `k['a']['b'] = 'd'` on an untyped map
->   ([#228](https://github.com/ethanblake4/dart_eval/issues/228))
->
-> **New language support**
-> - Extension methods and getters (`extension StringExt on String { String shout() => ... }`),
->   including bare/`this` member access inside bodies, cross-library use, and most-specific
->   `on`-type resolution (instance members still take precedence)
-> - Switch expressions (`switch (x) { 1 => 'a', _ => 'b' }`) with constant, list, record, map
->   and object patterns, `when` guards and variable binding, usable in any expression position
-> - If-case statements (`if (value case pattern when guard) ...`) with pattern variable binding
-> - Map patterns (`{'k': int v}`) and object patterns (`Point(x: 0, y: var y)`), in switches,
->   if-case, and irrefutable declarations (`final Point(:x, :y) = p;`)
-> - Logical patterns (`> 0 && < 10`, `p1 || p2`) with short-circuit semantics
-> - Typed pattern variables promote (`if (o case int n) n + 1`); nested and mixed
->   record/list patterns (`[[a, _], [_, d]]`); rest elements (`[first, ...rest, last]`)
-> - `continue` statements in loops (previously unimplemented; labels remain unsupported)
-> - `late final` fields without initializers are assignable, e.g. from a constructor body
->   (the once-only runtime check is not enforced)
-> - Self-recursive local functions (`int fact(int n) => n <= 1 ? 1 : n * fact(n - 1);`)
-> - Assignment to static fields by bare identifier inside class bodies
->   (`static int count = 0; static int bump() => ++count;`)
-> - Null-aware index operator (`target?[index]`), including chained forms like `m?['a']?[1]`
-> - `String` `*` operator (`'ab' * 3`)
-> - Spread (`...`/`...?`), `if` and `for` elements in set and map literals, matching the
->   existing support for list literals
-> - Script enums: implicit `name`/`index` getters (also as bare identifiers inside enum
->   methods), static `values` list, a default `toString` (`EnumName.constant`), and
->   instance methods/getters
-> - Inherited `Object` methods (`toString`, `hashCode`, `==`) on script class instances that
->   don't override them
-> - Stdlib: `Map.putIfAbsent`, `Map.update`, `Map.containsValue`; `Set.add` returns whether
->   the value was added
->
-> **Dart semantics correctness fixes**
-> - `??=` only evaluates its right-hand side when the target is null, and the expression
->   yields the target's final value
-> - `finally` blocks preserve a pending `return` from the try body (previously the value was
->   lost and the function returned null)
-> - try/catch/finally bookkeeping: a `try`/`finally` without `catch` whose body completes
->   normally no longer crashes (`RangeError` in `PopCatch`); an exception that passed through
->   one `finally` is no longer rethrown by later ones; a `try`/`finally` inside a `finally`
->   keeps the outer block's pending return or exception; a completed `finally` no longer
->   catches later exceptions of its function; and returning from inside a `try` no longer
->   corrupts the caller's local variables. The pending completion of a try block now lives in
->   a frame slot instead of runtime-global fields
-> - `break`/`continue` out of a `try` or `catch` block work: a `catch` is unregistered (a
->   later exception was caught by it), a `finally` runs before the jump (previously the
->   jump was ignored or crashed), nested `finally` blocks run in turn, and a `return`/`throw`
->   in the `finally` overrides the jump as in Dart. Catch and finally blocks bring the
->   locals into the box state they were compiled for on entry, since they can be entered from
->   anywhere in the try block (an exception thrown after a local was boxed, e.g. by string
->   interpolation, crashed the catch block), and the try block is compiled for the box state
->   it actually starts in rather than that at the end of the finally block
-> - Boxing a list preserves its identity, so aliased references observe mutations
->   (`final b = a; b.add(4);` changes `a.length`) — boxing previously copied the list
-> - Cascade property assignments (`Box()..a = 1..b = 2`) mutate the actual target instead of
->   recompiling the target expression into a fresh instance
-> - Numeric result typing matches Dart: `/` is always `double` (so `0 / 0` is NaN), `~/` is
->   always `int`, and `double + int` is `double` rather than `num`
-> - Double literals are stored as float64 in bytecode (previously float32, so `1.8` lost
->   precision); note this changes the EVC bytecode layout, so cached `.evc` files must be
->   recompiled
-> - Uninitialized statics/globals (`static Foo? x;`) read as null instead of executing stray
->   bytecode at program offset 0
-> - Two consecutive loops no longer corrupt the frame: a do-while's exit path leaked the last
->   iteration's allocations, shifting every subsequent slot
-> - Relational patterns no longer corrupt the switch subject's representation for later cases
->   (any switch with two numeric patterns was affected)
-> - `$List.view` works in evaluated code: unboxing it yields a write-through view that wraps
->   elements on read and writes back to the host list (new `$ValueView` interface)
->
-> **Additional fixes**
-> - Script class inheritance: inherited method calls, polymorphic dispatch through a base-typed
->   reference, subclass methods reached via cast/promotion, and multi-level inheritance now work
->   (previously corrupted the compiled program when extending another script class)
-> - Ternary/switch-expression results keep correct boxing (returning class instances or enums,
->   reading a local in a branch, or assigning the result to a typed `int` no longer crash)
-> - Pattern guards are only evaluated when the pattern matches (no stale bindings or side effects)
-> - List patterns verify length and match null/short subjects cleanly, so `[1, 2, 3]` no longer
->   matches `[var a, var b]` and a wrong-length or null subject fails instead of crashing
-> - Structural pattern type tests are null-safe: a null subject (e.g. an absent map key) fails
->   the match instead of crashing on the `is` check
-> - Tree shaking keeps imported declarations used by *sibling* declarations of a non-entrypoint
->   library (previously only the first declaration's dependencies survived, so e.g. the second
->   helper function using a different imported getter failed to compile)
-> - A bare `as List` cast (no type arguments) no longer crashes the compiler when the value is
->   subsequently boxed (e.g. by string interpolation)
-> - Compiling multiple programs in the same isolate (e.g. scripts compiled and run concurrently
->   from async code) no longer crashes in `TypeRef.getRuntimeIndices` with a null check error:
->   the type resolution caches were static, so a class hierarchy resolved by one compilation
->   leaked into later ones; they now live on the per-compilation `CompilerContext`
-> - `continue` no longer crashes when a variable is boxed later in the loop body (e.g.
->   `for (final x in xs) { if (x == 2) continue; list.add(x); }` failed with
->   "`List<dynamic>` is not a subtype of `$Value`" on the iteration that took the `continue`):
->   the fall-through and `continue` paths now both reconcile to the loop-entry box state
->   before they meet at the continue target
-> - `break`/`continue` in an `else` branch no longer misplace every local allocated after the
->   `if` statement (which crashed with e.g. "`$String` is not a subtype of `String`"): the
->   else branch's unwinding lowered the compiler's frame offset without restoring it
-> - A loop whose body always returns or throws (`for (final x in xs) { if (x < 3) continue;
->   return x; }`) loops correctly through `continue` instead of jumping past the end of the
->   program, and no longer makes the compiler treat the loop itself as always returning:
->   code after it (`return null;`) is compiled and runs when the loop runs zero times or its
->   condition ends it, and locals declared after the loop get the right frame slots
-> - Local functions can declare record-typed parameters (`bool overlaps((int, int) o) => ...`);
->   record types had no runtime type index of their own, which crashed the compiler with a
->   null check error — they are now represented by `Record` at runtime
-> - Local functions accept `null` for nullable parameters (`int count(int? x) => ...; count(null)`),
->   positional and named; an argument of static type `Null` previously failed the runtime
->   argument type check with "Cannot invoke function with the given arguments"
-> - Calls to local functions are typed by the declared return type (`bool isSet(v) => ...;
->   !isSet(x)`, `label(3).length`, `Future<bool>` for async ones) instead of `dynamic`, so a
->   `bool` result can be negated and members resolve statically; unannotated, `void` and
->   generic local functions stay `dynamic`
->
-> **Source-level stack traces**
-> - The compiler emits a map from bytecode ops to source locations (file, line, column and
->   enclosing function), so exceptions report exactly where in the evaluated code they
->   occurred, formatted like a Dart VM trace (`#0      Foo.bar (package:app/main.dart:12:7)`).
->   A `<host code>` line marks where evaluated code was called back from host code, e.g. a
->   closure invoked by `List.forEach`
-> - An exception that escapes evaluated code is rethrown to the host unchanged (same object
->   and type) with an `EvalStackTrace` as its `StackTrace` (evaluated frames followed by the
->   host trace); errors that surface as `RuntimeException` carry it as `evalStackTrace` and
->   print it above the existing runtime state dump
-> - In scripts, `catch (e, s)` binds the stack trace (previously the parameter was ignored),
->   `rethrow` and `finally` keep the original throw site, and `StackTrace.current` works
->   (previously it failed to compile) and returns the evaluated code's trace
-> - Set `Compiler.emitSourceMap = false` for smaller EVC files; traces then fall back to
->   bytecode offsets. The EVC format version is now 86, so cached `.evc` files must be
->   recompiled
->
-> **Documented patterns**
-> - [test/plugin_globals_test.dart](test/plugin_globals_test.dart) demonstrates providing
->   host-defined globals (e.g. `currententry['quantity'] as int`) through an `EvalPlugin` — a
->   bridge class with `[]`/`[]=` plus `addSource` top-level getters — so scripts are compiled
->   and cached once as EVC bytecode while host values change freely between executions.
->
-> All fixes are covered by regression tests; the full test suite passes (650 tests,
-> none skipped). [test/dart_semantics_test.dart](test/dart_semantics_test.dart) additionally
-> asserts, feature by feature, that evaluated code matches what the equivalent native Dart
-> program produces.
+[![Github-sponsors](https://img.shields.io/badge/sponsor-30363D?logo=GitHub-Sponsors&logoColor=EA4AAA)](https://github.com/sponsors/ethanblake4)
 
 `dart_eval` is an extensible bytecode compiler and interpreter for the Dart language, 
 written in Dart, enabling dynamic execution and codepush for Flutter and Dart AOT.
@@ -224,16 +18,12 @@ classes created in 'real Dart' to be used inside the interpreter, and classes
 created in the interpreter to be used outside it.
 
 dart_eval's compiler is powered under the hood by the Dart 
-[analyzer](https://pub.dev/packages/analyzer), so it achieves 100% correct and 
-up-to-date parsing. While compilation and execution aren't quite there yet, dart_eval
-has over 550 tests that are run in CI to ensure correctness.
+[analyzer](https://pub.dev/packages/analyzer) for parsing with a custom compiler and
+interpreter that achieves a 100% pass rate on the Dart 3+ SDK runtime language tests
+(excluding tests requiring VM flags) and compatibility with most Pub packages.
 
-Currently dart_eval implements a majority of the Dart spec, but there 
-are still missing features like generators, mixins and typedefs (this fork adds
-extension methods, switch expressions, logical patterns, `continue`, late field
-assignment and more — see [About this fork](#about-this-fork)).
-In addition, parts of the standard library haven't been implemented. See the
-[language feature support table](#language-feature-support-table) for details.
+However, a few edge-case semantics ([language feature support table](#language-feature-support-table))
+and standard library APIs may not have full support.
 
 If you use this project, please consider a small donation on [GitHub Sponsors](https://github.com/sponsors/ethanblake4) to help support its development.
 
@@ -268,12 +58,8 @@ void main() {
 ```
 
 ## Passing arguments
-In most cases, you should wrap arguments you pass to dart_eval in `$Value`
-wrappers, such as `$String` or `$Map`. These 'boxed types' have information 
-about what they are and how to modify them, and you can access their underlying
-value with the `$value` property. However, ints, doubles, bools, 
-and Lists are treated as primitives and should be passed without wrapping
-when their exact type is specified in the function signature:
+Pass ordinary Dart values in an `arguments` map keyed by parameter names. 
+This works for positional and named parameters:
 
 ```dart
 final program = '''
@@ -282,13 +68,19 @@ final program = '''
   }
 ''';
 
-print(eval(program, function: 'main', args: [1, $String('Hi!')])); // -> 4
+print(eval(program, function: 'main', arguments: {'count': 1, 'str': 'Hi!'})); // -> 4
 ```
 
-When calling a function or constructor externally, you must specify all arguments - even optional and named ones - in order, using null to indicate the absence of an argument (whereas $null() indicates a null value).
+Omit optional parameters to use their defaults. An explicitly supplied `null`
+means null, and is rejected for a non-nullable parameter. Missing required names
+and unknown names produce argument errors. Defaults can include constant
+collections and objects.
+
+The same convention applies to `runtime.executeLib(library, name,
+arguments: {...})`. Results are normalized to Dart values. 
 
 ## Passing callbacks
-You can pass callbacks as arguments to dart_eval using `$Closure`:
+You can pass native Dart callbacks in the argument map:
   
 ```dart
 import 'package:dart_eval/dart_eval.dart';
@@ -301,12 +93,9 @@ void main() {
     }
   ''';
 
-  eval(program, function: 'main', args: [
-    $Closure((runtime, target, args) {
-      print(args[0]!.$value + '!');
-      return null;
-    })
-  ]); // -> prints 'Hello!'
+  eval(program, function: 'main', arguments: {
+    'callback': (String message) => print('$message!'),
+  }); // -> prints 'Hello!'
 }
 ```
 
@@ -338,8 +127,8 @@ void main() {
   }});
   
   final runtime = Runtime.ofProgram(program);
-  print(runtime.executeLib(
-    'package:my_package/main.dart', 'main')); // prints '[6]'
+  runtime.executeLib(
+    'package:my_package/main.dart', 'main'); // prints '[6]'
 }
 ```
 
@@ -396,10 +185,7 @@ import 'package:dart_eval/dart_eval.dart';
 
 void main() {
   final file = File('program.evc');
-  final bytecode = file
-      .readAsBytesSync()
-      .buffer
-      .asByteData();
+  final bytecode = file.readAsBytesSync().buffer;
   
   final runtime = Runtime(bytecode);
   print(runtime.executeLib(
@@ -425,8 +211,8 @@ dart_eval compile -o program.evc
 ```
 
 This will generate an EVC file in the current directory called `program.evc`.
-dart_eval will attempt to compile Pub packages, but it's recommended to
-avoid them as they may use features that dart_eval doesn't support yet.
+dart_eval will attempt to compile Pub packages. Packages that depend on native
+code or unsupported libraries need bindings.
 
 The compiler also supports compiling with JSON-encoded bridge bindings. To add
 these, create a folder in your project root called `.dart_eval`, add a
@@ -437,7 +223,12 @@ automatically load these bindings and make them available to your project.
 
 To run the generated EVC file, use:
 
-`dart_eval run program.evc -p package:my_package/main.dart -f main`
+`dart_eval run program.evc -l package:my_package/main.dart -f main`
+
+To allow network requests from the program, add `--permission network`.
+Repeat the option to allow more domains, such as `--permission filesystem`.
+The run command grants access to the whole domain. It also accepts
+`filesystem:read`, `filesystem:write`, `process:run`, and `process:kill`.
 
 Note that the run command does *not* support bindings, so any file compiled
 with bindings will need to be run in a specialized runner that includes the
@@ -451,13 +242,9 @@ You can dump the op codes of an EVC file using:
 
 ## Return values
 
-Like with arguments, dart_eval will return a `$Value` wrapper for most values
-except ints, doubles, bools, and Lists. If you don't like this inconsistency,
-specifying a function's return value as `dynamic` will force dart_eval to
-always box the return value in a `$Value` wrapper.
-
-> Note that this does not apply to the `eval()` method, which automatically
-unboxes all return values for convenience.
+Both `eval()` and `Runtime.executeLib()` return Dart values, as described in
+[Passing arguments](#passing-arguments). The declared return type does not
+change whether the result is wrapped.
 
 ## Security and permissions
 
@@ -501,8 +288,8 @@ interface.
 ## Interop and binding
 
 dart_eval contains a suite of interop features allowing it to work with native
-Dart values and vice versa. Core Dart types are all backed by a native Dart value,
-and you can access the backing value using the `$value` property of a `$Value`.
+Dart values and vice versa. Native bindings expose their backing value using
+the `$value` property of a `$Value`.
 
 To enable your own classes and functions to be used in dart_eval, you can use the 
 dart_eval CLI to generate *bindings*, which give the dart_eval compiler and runtime
@@ -548,7 +335,7 @@ final program = compiler.compile({'my_package': {
 final runtime = Runtime.ofProgram(program);
 runtime.addPlugin(MyAppPlugin()); // MyAppPlugin is the generated plugin
 
-final book = runtime.executeLib('package:my_package/main.dart', 'main').$value as Book;
+final book = runtime.executeLib('package:my_package/main.dart', 'main') as Book;
 print(book.getPage(0)); // prints 'Page 1'
 ```
 
@@ -556,7 +343,7 @@ This approach, known as wrapper interop, will allow you to use the `Book` class 
 pass it as an argument, and call its methods. It also exposes a `$Book` wrapper class that 
 can be used to wrap an existing `Book` instance, allowing it to be passed to dart_eval.
 
-However, if we instead want to to extend the class or use it as an interface, we'll need to 
+However, if we instead want to extend the class or use it as an interface, we'll need to
 use a different approach called *bridge interop*. To generate a bridge class, simply change
 the `@Bind` annotation to `@Bind(bridge: true)`. Note that using bridge interop will *not* 
 allow you to wrap an existing instance of `Book`.
@@ -578,7 +365,7 @@ final program = compiler.compile({'my_package': {
 
       @override
       String getPage(int index) {
-        return 'MyBook: ${super.getPage(index)}';
+        return 'MyBook: \${super.getPage(index)}';
       }
     }
 
@@ -604,14 +391,59 @@ The binding generator also supports binding classes that rely on an
 existing plugin by using JSON binding files. To add these, create a folder in your project 
 root called `.dart_eval`, add a `bindings` subfolder, and place JSON binding files there.
 
-Currently, the binding generator does not support directly creating JSON bindings, but
-they can be created by first generating Dart bindings and then making a script to convert them 
-to JSON with a `BridgeSerializer`.
+Generate JSON bindings directly with `dart_eval bind --format json`. This writes
+`.dart_eval/bindings/<package-name>.json` without generating Dart wrappers or a plugin.
+Use `--out path/to/bindings.json` to choose another output file. Annotation selection
+and `--all` work the same as for Dart output.
+
+JSON contains compiler declarations. The host runtime still needs a plugin or
+bindings that implement the declared API.
+
+### Configuring generation with a YAML sidecar
+
+For SDK (`dart:`) and package (`package:`) libraries,
+generation can be driven by a YAML sidecar instead of annotations. Create
+`.dart_eval/bindgen.yaml` in your project root:
+
+```yaml
+libraries:
+  - uri: package:my_app/api.dart
+    outDir: lib/src/eval/generated
+    classes:
+      Book:
+        methods:
+          getPage:
+            rename: pageAt
+          delete:
+            include: false
+```
+
+Then run `dart_eval bind --config .dart_eval/bindgen.yaml`. The sidecar supports
+including/excluding/renaming members, synthetic members, permission checks, hooks,
+class shaping (extends/implements overrides), return-type overrides, and generating a
+shared `*Types` registry and plugin. Classes with custom runtime behavior
+can be marked `handMaintained: true` so the generator contributes their type
+registry entries without emitting a wrapper.
+
+The same configuration can generate JSON directly:
+
+```sh
+dart_eval bind --config .dart_eval/bindgen.yaml --format json --out bindings.json
+```
+
+Set a class's `mode` to `both` to generate wrapper and bridge bindings together.
+
+For a package split across several Dart libraries, add a root-level `plugin:`
+block to generate one plugin for all configured wrappers. Its `out` path is
+project-relative; library-level plugin paths are relative to `outDir`. Use
+`excludeDeclarations` when a custom bridge declaration replaces a generated
+wrapper declaration, and `extraDeclarations`/`extraSources` to register the
+custom compile and runtime behavior. Generated wrappers can reference types
+configured in other libraries, with imports resolved from their output paths.
 
 For some specialized use cases, bindings may need to be manually adjusted or written from scratch.
-For information about this, refer to the 
-[wrapper interop wiki page](https://github.com/ethanblake4/dart_eval/wiki/Wrappers) and 
-[bridge interop wiki page](https://github.com/ethanblake4/dart_eval/wiki/Bridge-classes).
+For examples, refer to the [wrapper interop tests](test/interop/wrappers_test.dart)
+and [bridge interop tests](test/interop/bridge_test.dart).
 
 ## Runtime overrides
 
@@ -630,14 +462,14 @@ void main() {
 String myFunction() => 'Original version of string';
 ```
 
-Note that in some cases you may have to cast the return value of `runtimeOverride`
-as dart_eval is unable to specify generic parameters to the Dart type system.
+The return type of `runtimeOverride` is `Object?`, so you may need to cast its
+return value.
 
 Next, mark a function in the eval code with the @RuntimeOverride annotation:
 
 ```dart
 @RuntimeOverride('#myFunction')
-String myFunction() => 'Updated version of string'
+String myFunction() => 'Updated version of string';
 ```
 
 Finally, follow the normal instructions to compile and run the program, but
@@ -669,7 +501,7 @@ only if the app version is less than 1.4.0.
 
 ## Contributing
 
-See [Contributing](https://github.com/ethanblake4/dart_eval/blob/master/CONTRIBUTING.md).
+See [Contributing](https://github.com/ethanblake4/dart_eval/blob/main/CONTRIBUTING.md).
 
 ## FAQ
 
@@ -677,16 +509,15 @@ See [Contributing](https://github.com/ethanblake4/dart_eval/blob/master/CONTRIBU
 
 `dart_eval` is a fully Dart-based implementation of a bytecode compiler and runtime. 
 First, the Dart analyzer is used to parse the code into an AST (abstract syntax tree). 
-Then, the compiler looks at each of the declarations in turn, and recursively compiles
-to a linear bytecode format.
+Then, the compiler looks at each of the declarations in turn, builds control-flow
+graphs, and compiles them to typed register bytecode.
 
-For evaluation dart_eval uses Dart's optimized dynamic dispatch. This means each bytecode
-is actually a class implementing `EvcOp` and we call its `run()` method to execute it.
-Bytecodes can do things like push and pop values on the stack, add numbers, and jump to 
-other places in the program, as well as more complex Dart-specific operations like 
-create a class.
+For evaluation dart_eval decodes and executes packed bytecode instructions.
+Instructions can do things like read and write typed registers, add numbers, and
+jump to other places in the program, as well as more complex Dart-specific
+operations like creating a class.
 
-See the [in-depth overview wiki page](https://github.com/ethanblake4/dart_eval/wiki/In-depth-overview) for more information.
+See the [contributing guide](CONTRIBUTING.md#overview-of-how-it-works) for more information.
 
 ### Does it support Flutter?
 
@@ -694,13 +525,12 @@ Yes! Check out [flutter_eval](https://pub.dev/packages/flutter_eval).
 
 ### How fast is it?
 
-Preliminary testing shows that `dart_eval` running in AOT-compiled Dart 
-is 10-50x slower than standard AOT Dart and is approximately on par with a 
-language like Ruby.
-It's important to remember this only applies to code running directly in the 
-dart_eval VM, and not any code it interacts with. For example, most Flutter apps spend 
-the vast majority of their performance budget in the Flutter framework itself, so the
-speed impact of dart_eval is usually negligible.
+dart_eval's performance is roughly comparable to Python:
+
+![Execution latency of dart_eval and Python by benchmark](https://raw.githubusercontent.com/ethanblake4/dart_eval/main/benchmark/latency_chart.png)
+
+Performance depends on the workload. See [benchmark/](benchmark/) for execution
+benchmarks. Code called through native bindings runs as normal Dart code.
 
 ### Is this allowed in the App Store?
 
@@ -712,83 +542,79 @@ violations in updates, regardless of the technology used.
 
 ## Language feature support table
 
-The following table details the language features supported by dart_eval with native Dart code. Feature support
-may vary when bridging.
+The following table details the language features supported by dart_eval in evaluated Dart code. Feature support
+may vary when bridging. Static checks do not yet cover all Dart analyzer diagnostics.
 
-In addition to the per-feature tests below, [dart_semantics_test.dart](test/dart_semantics_test.dart)
-holds 57 edge-case tests asserting that evaluated code matches what the equivalent native
-Dart program produces (numeric typing, string handling, null safety, control flow, closures,
-classes, collections, patterns, exceptions, and async).
+Deferred libraries are compiled into the same program; `loadLibrary()` controls
+access. Native mixin bindings support fewer mixin forms. Isolate bindings support
+`Isolate.spawn`, but not `Isolate.spawnUri`.
 
 | Feature | Support level | Tests |
 | ------- | ------------- | ----- |
-| Imports | ✅ | [lib_composition_test.dart](test/lib_composition_test.dart) |
-| Exports | ✅ | [lib_composition_test.dart](test/lib_composition_test.dart) |
-| `part` / `part of` | ✅ | [lib_composition_test.dart](test/lib_composition_test.dart) |
-| `show` and `hide` | ✅ | [lib_composition_test.dart](test/lib_composition_test.dart) |
-| Conditional imports | ❌ | N/A |
-| Prefixed imports | ✅ | [prefixed_import_test.dart](test/prefixed_import_test.dart) |
-| Deferred imports | ❌ | N/A |
-| Functions | ✅ | [function_test.dart](test/function_test.dart) |
-| Local functions | ✅ (this fork: self-recursion, declared return types) | [local_fn_test.dart](test/local_fn_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Anonymous functions | ✅ | [function_test.dart](test/function_test.dart) |
-| Arrow functions | ✅ | [function_test.dart](test/function_test.dart) |
-| Sync generators | ❌ | N/A |
-| Async generators | ❌ | N/A |
-| Tear-offs | ✅ | [tearoff_test.dart](test/tearoff_test.dart) |
-| For loops | ✅ | [loop_test.dart](test/loop_test.dart) |
-| While loops | ✅ | [loop_test.dart](test/loop_test.dart) |
-| Do-while loops | ✅ | [loop_test.dart](test/loop_test.dart) |
-| For-each loops | ✅ | [loop_test.dart](test/loop_test.dart) |
-| Async for-each | ❌ | N/A |
-| Switch statements | ✅ | [switch_test.dart](test/switch_test.dart), [switch_break_test.dart](test/switch_break_test.dart) |
-| Switch expressions | ✅ (this fork) | [switch_test.dart](test/switch_test.dart) |
-| `break` & `continue` | ✅ (this fork adds `continue`; labels ❌) | [loop_test.dart](test/loop_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| If statements | ✅ | [loop_test.dart](test/loop_test.dart) |
-| Try-catch | ✅ | [exception_test.dart](test/exception_test.dart), [errors_test.dart](test/errors_test.dart) |
-| Try-catch-finally | ✅ (this fork: returns through `finally`) | [exception_test.dart](test/exception_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Lists | ✅ | [collection_test.dart](test/collection_test.dart) |
-| Iterable | ✅ | [collection_test.dart](test/collection_test.dart) |
-| Maps | ✅ | [collection_test.dart](test/collection_test.dart) |
-| Sets | ✅ | [set_test.dart](test/set_test.dart) |
-| Collection `for` | ✅ | [collection_test.dart](test/collection_test.dart) |
-| Collection `if` | ✅ | [collection_test.dart](test/collection_test.dart) |
-| Spreads | Partial | [collection_test.dart](test/collection_test.dart) |
-| Classes | ✅ | [class_test.dart](test/class_test.dart) |
-| Class static methods | ✅ | [class_test.dart](test/class_test.dart) |
-| Getters and setters | ✅ | [class_test.dart](test/class_test.dart) |
-| Static fields | ✅ (this fork: bare-identifier assignment) | [class_test.dart](test/class_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Operator methods | ✅ | [operator_test.dart](test/operator_test.dart) |
-| Factory constructors | ✅ | [class_test.dart](test/class_test.dart) |
-| Redirecting constructors | ✅ | [class_test.dart](test/class_test.dart) |
-| `new` keyword | ✅ | [class_test.dart](test/class_test.dart) |
-| Class inheritance | ✅ | [class_test.dart](test/class_test.dart), [functional1_test.dart](test/functional1_test.dart) |
-| Abstract and `implements` | Partial | [hlc_test.dart](test/packages/hlc_test.dart) |
-| `this` keyword | ✅ | [class_test.dart](test/class_test.dart) |
-| `super` keyword | ✅ | [class_test.dart](test/class_test.dart) |
-| Super constructor params | ✅ | [class_test.dart](test/class_test.dart) |
-| Mixins | ❌ | N/A |
-| Futures | Partial | [async_test.dart](test/async_test.dart) |
-| Async/await | ✅ | [async_test.dart](test/async_test.dart) |
-| Streams | Partial | [stdlib_test.dart](test/stdlib_test.dart) |
-| String interpolation | ✅ | [stdlib_test.dart](test/stdlib_test.dart), [string_test.dart](test/string_test.dart) |
-| Enums | Partial (extended in this fork) | [enum_test.dart](test/enum_test.dart) |
-| Generic function types | Partial | [function_test.dart](test/function_test.dart) |
-| Typedefs | ❌ | N/A |
-| Generic classes | Partial | ❌ |
-| Type tests (`is`) | ✅ | [expression_test.dart](test/expression_test.dart) |
-| Casting (`as`) | ✅ | [expression_test.dart](test/expression_test.dart) |
-| `assert` | ✅ | [exception_test.dart](test/exception_test.dart) |
-| Null safety | Partial | [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Late initialization | Partial (this fork: `late`/`late final` fields assignable; once-only check not enforced) | [field_test.dart](test/field_test.dart) |
-| Cascades | ✅ | [expression_test.dart](test/expression_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Ternary expressions | ✅ | [expression_test.dart](test/expression_test.dart) |
-| Null coalescing expressions | ✅ (this fork: lazy `??=`) | [expression_test.dart](test/expression_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
-| Extension methods | Partial (this fork) | [extension_test.dart](test/extension_test.dart) |
-| Const expressions | Partial | N/A |
-| Isolates | ❌ | N/A |
-| Record types | Partial | [records_test.dart](test/records_test.dart) |
-| Patterns | Partial (extended in this fork: logical patterns, guards, map/object patterns) | [pattern_test.dart](test/pattern_test.dart), [switch_test.dart](test/switch_test.dart), [dart_semantics_test.dart](test/dart_semantics_test.dart) |
+| Imports | ✅ | [Tests](test/language/libraries_test.dart)  |
+| Exports | ✅ | [Tests](test/language/libraries_test.dart) |
+| `part` / `part of` | ✅ | [Tests](test/language/libraries_test.dart) |
+| `show` and `hide` | ✅ | [Tests](test/language/libraries_test.dart) |
+| Conditional imports | ✅ | [Tests](test/language/import_loading_test.dart) |
+| Prefixed imports | ✅ | [Tests](test/language/classes_test.dart) |
+| Deferred imports | Partial | [Tests](test/language/import_loading_test.dart) |
+| Functions | ✅ | [Tests](test/language/functions_test.dart) |
+| Anonymous functions | ✅ | [Tests](test/language/functions_test.dart) |
+| Arrow functions | ✅ | [Tests](test/language/functions_test.dart) |
+| Sync generators | ✅ | [Tests](test/language/sync_generator_test.dart) |
+| Async generators | ✅ | [Tests](test/language/async_generator_test.dart) |
+| Tear-offs | ✅ | [Tests](test/language/tearoffs_test.dart) |
+| For loops | ✅ | [Tests](test/sdk_language/core_test.dart) |
+| While loops | ✅ | [Tests](test/sdk_language/core_test.dart) |
+| Do-while loops | ✅ | [Tests](test/sdk_language/core_test.dart) |
+| For-each loops | ✅ | [Tests](test/sdk_language/core_test.dart) |
+| Async for-each | ✅ | [Tests](test/language/async_generator_test.dart) |
+| Switch statements | ✅ | [Tests](test/language/switch_test.dart) |
+| Switch expressions | ✅ | [Tests](test/language/map_pattern_test.dart) |
+| Labels, `break` & `continue` | ✅ | [Tests](test/compiler/labeled_exit_test.dart) |
+| If statements | ✅ | [Tests](test/sdk_language/core_test.dart) |
+| Try-catch | ✅ | [Tests](test/language/exceptions_test.dart)|
+| Try-catch-finally | ✅ | [Tests](test/language/exceptions_test.dart) |
+| Lists | ✅ | [Tests](test/stdlib/collections_test.dart) |
+| Iterable | ✅ | [Tests](test/stdlib/collections_test.dart) |
+| Maps | ✅ | [Tests](test/stdlib/collections_test.dart) |
+| Sets | ✅ | [Tests](test/stdlib/set_test.dart) |
+| Collection `for` | ✅ | [Tests](test/stdlib/collections_test.dart) |
+| Collection `if` | ✅ | [Tests](test/stdlib/collections_test.dart) |
+| Spreads | ✅ | [Tests](test/language/spread_inference_test.dart) |
+| Classes | ✅ | [Tests](test/language/classes_test.dart) |
+| Class static methods | ✅ | [Tests](test/language/classes_test.dart) |
+| Getters and setters | ✅ | [Tests](test/language/classes_test.dart) |
+| Factory constructors | ✅ | [Tests](test/language/classes_test.dart) |
+| Redirecting constructors | ✅ | [Tests](test/language/classes_test.dart) |
+| `new` keyword | ✅ | [Tests](test/language/classes_test.dart) |
+| Class inheritance | ✅ | [Tests](test/language/regressions_test.dart) |
+| Abstract and `implements` | ✅ | [Tests](test/language/inheritance_test.dart) |
+| `this` keyword | ✅ | [Tests](test/language/classes_test.dart) |
+| `super` keyword | ✅ | [Tests](test/language/classes_test.dart) |
+| Super constructor params | ✅ | [Tests](test/language/classes_test.dart) |
+| Mixins | ✅ | [Tests](test/language/mixin_generics_test.dart) |
+| Futures | Partial | [Tests](test/stdlib/future_test.dart) |
+| Async/await | ✅ | [Tests](test/stdlib/future_test.dart) |
+| Streams | Partial | [Tests](test/stdlib/core_test.dart) |
+| String interpolation | ✅ | [Tests](test/stdlib/core_test.dart) |
+| Enums | ✅ | [Tests](test/language/generic_enum_constants_test.dart) |
+| Generic function types | ✅ | [Tests](test/language/generic_function_top_type_subtyping_test.dart) |
+| Typedefs | ✅ | [Tests](test/language/generic_alias_variance_test.dart) |
+| Generic classes | ✅ | [Tests](test/language/nested_generic_environment_test.dart) |
+| Type tests (`is`) | ✅ | [Tests](test/language/expressions_test.dart) |
+| Casting (`as`) | ✅ | [Tests](test/language/expressions_test.dart) |
+| `assert` | ✅ | [Tests](test/language/exceptions_test.dart) |
+| Null safety | Partial | [Tests](test/language/sound_flow_version_test.dart) |
+| Late initialization | ✅ | [Tests](test/language/late_fields_test.dart) |
+| Cascades | ✅ | [Tests](test/language/expressions_test.dart) |
+| Ternary expressions | ✅ | [Tests](test/language/expressions_test.dart) |
+| Null coalescing expressions | ✅ | [Tests](test/language/expressions_test.dart) |
+| Extension methods | ✅ | [Tests](test/language/extension_call_test.dart) |
+| Const expressions | ✅ | [Tests](test/language/bridge_super_semantics_test.dart), [interning tests](test/runtime/const_intern_collision_test.dart) |
+| Isolates | Partial | [Tests](test/stdlib/isolate_test.dart) |
+| Record types | ✅ | [Tests](test/language/records_test.dart) |
+| Patterns | ✅ | [Tests](test/language/patterns_test.dart) |
 
 ## Features and bugs
 
