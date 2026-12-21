@@ -4,6 +4,8 @@ import 'typed_ops.g.dart';
 import 'typed_class.dart';
 import 'typed_call_site.dart';
 import 'typed_function.dart';
+import 'typed_source_map.dart';
+export 'typed_source_map.dart';
 import 'typed_export.dart';
 import 'typed_external_call.dart';
 import 'typed_closure_descriptor.dart';
@@ -34,7 +36,9 @@ class TypedProgram {
     List<TypedExceptionRegion> exceptionRegions = const [],
     List<TypedCompletionJump> completionJumps = const [],
     this.entryFunction = 0,
+    TypedSourceMap? sourceMap,
   }) : code = Uint8List.fromList(code).asUnmodifiableView(),
+       sourceMap = sourceMap ?? TypedSourceMap.empty,
        exports = List.unmodifiable(exports),
        externalCalls = List.unmodifiable(externalCalls),
        closures = List.unmodifiable(closures),
@@ -83,7 +87,12 @@ class TypedProgram {
                      objectSpillCount: objectSpillCount,
                    ),
                  ])
-             .map(_ProgramFunction.new),
+             .map(
+               (function) => _ProgramFunction(
+                 function,
+                 sourceMap ?? TypedSourceMap.empty,
+               ),
+             ),
        ),
        integers = Int64List.fromList(integers).asUnmodifiableView(),
        doubles = Float64List.fromList(doubles).asUnmodifiableView(),
@@ -92,6 +101,10 @@ class TypedProgram {
   }
 
   final Uint8List code;
+
+  /// Source locations of [code], for stack traces. Empty when the program was
+  /// compiled without one.
+  final TypedSourceMap sourceMap;
   final Int64List integers;
   final Float64List doubles;
   // Keep pool bases and per-access bounds metadata out of the dispatch loop's
@@ -774,7 +787,7 @@ class TypedProgram {
 /// Own the signature before caching derived locations. Public TypedFunction
 /// values can be const or refer to a caller-owned mutable argument list.
 final class _ProgramFunction extends TypedFunction {
-  _ProgramFunction(TypedFunction source)
+  _ProgramFunction(TypedFunction source, this.sourceMap)
     : super(
         source.entry,
         debugName: source.debugName,
@@ -787,6 +800,9 @@ final class _ProgramFunction extends TypedFunction {
         resultKind: source.resultKind,
         objectOutgoingCount: source.objectOutgoingCount,
       );
+
+  @override
+  final TypedSourceMap sourceMap;
 
   @override
   late final TypedCallLayout callLayout = super.callLayout;

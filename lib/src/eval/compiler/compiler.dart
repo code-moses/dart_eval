@@ -135,6 +135,12 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
   /// Disable leaf inlining when inspecting the unoptimized call graph.
   bool enableLeafInlining = true;
 
+  /// When enabled (the default), the program records the source location of
+  /// its bytecode, so stack traces of evaluated code show file, line and
+  /// column. Disable for slightly smaller programs; stack frames then show
+  /// only function and library names.
+  bool emitSourceMap = true;
+
   // Add a plugin, which will only be run once.
   @override
   void addPlugin(EvalPlugin plugin) {
@@ -276,7 +282,7 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
     _bridgeStaticFunctionIdx = 0;
 
     // Create a compilation context
-    _ctx = CompilerContext(version: version);
+    _ctx = CompilerContext(version: version)..emitSourceMap = emitSourceMap;
 
     for (final plugin in _plugins) {
       if (!_appliedPlugins.contains(plugin.identifier)) {

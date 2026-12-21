@@ -13,6 +13,7 @@ import '../../ir/string.dart';
 import '../../ir/types.dart' as types;
 import '../context.dart';
 import '../type.dart';
+import '../source_positions.dart';
 
 /// Expands short leaf bodies before SSA construction. Argument binding and
 /// representation conversions have already happened at the original call site.
@@ -143,6 +144,8 @@ void inlineLeafCalls(CompilerContext context) {
           }
           return cfg.SSA(name, type: value.type);
         });
+        // Inlined code reports the call site; the callee frame is gone.
+        final inlinedFrom = rewritten.length;
         for (final instruction in body) {
           if (instruction is functions.Parameter) {
             // Parameters are writable locals. Copying them prevents callee
@@ -169,6 +172,9 @@ void inlineLeafCalls(CompilerContext context) {
               ),
             );
           }
+        }
+        for (var i = inlinedFrom; i < rewritten.length; i++) {
+          SourcePositions.inherit(rewritten[i], op);
         }
       }
       code

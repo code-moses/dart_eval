@@ -3,6 +3,7 @@ import 'package:control_flow_graph/control_flow_graph.dart';
 import '../context.dart';
 import 'indexed_loops.dart';
 import 'validate.dart';
+import '../source_positions.dart';
 
 /// Specialize and cache a function's SSA graph for backend reachability.
 ControlFlowGraph prepareFunctionSSA(CompilerContext context, int id) {
@@ -15,7 +16,7 @@ ControlFlowGraph prepareFunctionSSA(CompilerContext context, int id) {
 }
 
 ControlFlowGraph buildSSA(ControlFlowGraph source) {
-  final graph = source.clone();
+  final graph = SourcePositions.cloneGraph(source);
   graph.insertPhiNodes();
   // clone already gave every operand its own SSA instance, so renaming
   // can mutate versions in place without an extra deep-copy pass.

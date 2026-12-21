@@ -38,6 +38,20 @@ Variable compileExpression(
   CompilerContext ctx, [
   TypeRef? bound,
 ]) {
+  final enclosingNode = ctx.sourceNode;
+  ctx.sourceNode = e;
+  try {
+    return _compileExpression(e, ctx, bound);
+  } finally {
+    ctx.sourceNode = enclosingNode;
+  }
+}
+
+Variable _compileExpression(
+  Expression e,
+  CompilerContext ctx, [
+  TypeRef? bound,
+]) {
   if (bound is UnknownTypeRef) bound = null;
   if (e is Literal) {
     return parseLiteral(e, ctx, bound);
@@ -134,7 +148,13 @@ Variable? compileExpressionAndDiscardResult(
     if (isNullShortedSelector(e)) {
       return compileExpression(e, ctx, bound);
     }
-    return compileExpressionAsReference(e, ctx).getValue(ctx, e);
+    final enclosingNode = ctx.sourceNode;
+    ctx.sourceNode = e;
+    try {
+      return compileExpressionAsReference(e, ctx).getValue(ctx, e);
+    } finally {
+      ctx.sourceNode = enclosingNode;
+    }
   } else {
     return compileExpression(e, ctx, bound);
   }

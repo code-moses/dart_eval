@@ -7,6 +7,7 @@ import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:dart_eval/src/eval/compiler/errors.dart';
 import 'package:dart_eval/src/eval/compiler/model/compilation_unit.dart';
 import 'package:dart_eval/src/eval/compiler/model/diagnostic_mode.dart';
+import 'package:dart_eval/src/eval/compiler/source_positions.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 /// A unit of Dart source code, from a file or String.
@@ -190,5 +191,6 @@ CompilationUnit _parse(
       }
     }
   }
+  SourcePositions.registerUnit(d.unit, uri);
   return d.unit;
 }

@@ -63,14 +63,17 @@ bool main() {
       final bytes = program.write().buffer.asUint8List();
       final data = ByteData.sublistView(bytes);
       final metadataLength = data.getUint32(44, Endian.little);
-      final capacityOffset = 76 + 37 + metadataLength - 4;
+      // Version 142 follows the capacity with a source map; this program's
+      // is empty: a uri count and an entry count.
+      const sourceMapLength = 8;
+      final capacityOffset = 76 + 37 + metadataLength - 4 - sourceMapLength;
       final legacy = Uint8List.fromList([
         ...bytes.take(capacityOffset),
-        ...bytes.skip(capacityOffset + 4),
+        ...bytes.skip(capacityOffset + 4 + sourceMapLength),
       ]);
       ByteData.sublistView(legacy)
         ..setUint32(4, 140, Endian.little)
-        ..setUint32(44, metadataLength - 4, Endian.little);
+        ..setUint32(44, metadataLength - 4 - sourceMapLength, Endian.little);
       final decoded = TypedProgram.read(legacy.buffer);
       expect(decoded.fieldSlotCount, 0);
       expect(decoded.classes.single.valueCount, 2);

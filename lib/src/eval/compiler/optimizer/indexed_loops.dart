@@ -6,6 +6,7 @@ import '../../ir/exception.dart' as exceptions;
 import '../../ir/flow.dart' as flow;
 import '../../ir/objects.dart' as objects;
 import '../../ir/primitives.dart' as primitives;
+import '../source_positions.dart';
 
 /// Gives small indexed loops a direct path for canonical native list storage.
 /// The original loop retains guest and external wrapper operator dispatch.
@@ -149,22 +150,12 @@ void _versionLoop(
     for (final box in reads.values.map((read) => read.$2).toSet())
       box: cfg.SSA('${prefix}_index_${box.target.name}'),
   };
-  cfg.Operation copy(cfg.Operation op) => switch (op) {
-    flow.Jump(:final target) => flow.Jump(labels[target] ?? target),
-    flow.JumpIfFalse(:final condition, :final target) => flow.JumpIfFalse(
-      condition,
-      labels[target] ?? target,
-    ),
-    flow.JumpIfNull(:final condition, :final target) => flow.JumpIfNull(
-      condition,
-      labels[target] ?? target,
-    ),
-    flow.JumpIfNonNull(:final condition, :final target) => flow.JumpIfNonNull(
-      condition,
-      labels[target] ?? target,
-    ),
-    _ => op.copyWith(),
-  };
+  cfg.Operation copy(cfg.Operation op) {
+    final copy = _copyOperation(op, labels);
+    SourcePositions.inherit(copy, op);
+    return copy;
+  }
+
   for (final id in blocks) {
     final code = copies[id]!.code;
     for (final op in graph[id]!.code) {
@@ -219,3 +210,21 @@ void _versionLoop(
   graph.graph.removeEdge(preheader, header);
   graph.link(graph[preheader]!, firstGuard);
 }
+
+cfg.Operation _copyOperation(cfg.Operation op, Map<String, String> labels) =>
+    switch (op) {
+      flow.Jump(:final target) => flow.Jump(labels[target] ?? target),
+      flow.JumpIfFalse(:final condition, :final target) => flow.JumpIfFalse(
+        condition,
+        labels[target] ?? target,
+      ),
+      flow.JumpIfNull(:final condition, :final target) => flow.JumpIfNull(
+        condition,
+        labels[target] ?? target,
+      ),
+      flow.JumpIfNonNull(:final condition, :final target) => flow.JumpIfNonNull(
+        condition,
+        labels[target] ?? target,
+      ),
+      _ => op.copyWith(),
+    };

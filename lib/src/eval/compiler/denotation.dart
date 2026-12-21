@@ -1800,6 +1800,20 @@ Receiver compileReceiver(
   Expression target, {
   TypeRef? bound,
 }) {
+  final enclosingNode = ctx.sourceNode;
+  ctx.sourceNode = target;
+  try {
+    return _compileReceiver(ctx, target, bound: bound);
+  } finally {
+    ctx.sourceNode = enclosingNode;
+  }
+}
+
+Receiver _compileReceiver(
+  CompilerContext ctx,
+  Expression target, {
+  TypeRef? bound,
+}) {
   if (target is SuperExpression) {
     return SuperReceiver(compileExpression(target, ctx));
   }

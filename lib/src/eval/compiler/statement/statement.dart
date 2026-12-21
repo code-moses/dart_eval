@@ -31,6 +31,8 @@ StatementInfo compileStatement(
   CompilerContext ctx, {
   bool skipClassBoxing = false,
 }) {
+  final enclosingNode = ctx.sourceNode;
+  ctx.sourceNode = s;
   try {
     if (s is Block) {
       return compileBlock(
@@ -112,6 +114,8 @@ StatementInfo compileStatement(
   } on Error {
     print('Failed to compile a statement "$s"');
     rethrow;
+  } finally {
+    ctx.sourceNode = enclosingNode;
   }
   throw CompileError('Unknown statement type ${s.runtimeType}');
 }

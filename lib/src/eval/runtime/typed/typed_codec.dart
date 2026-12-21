@@ -14,7 +14,7 @@ import 'typed_exception.dart';
 /// Versioned little-endian bytecode payload embedded in a Program.
 abstract final class TypedCodec {
   static const magic = 0x54564544; // DEVT
-  static const version = 141;
+  static const version = 142;
 
   static ByteData write(TypedProgram program) {
     final objects = _writeObjects(program.objects);
@@ -120,7 +120,7 @@ abstract final class TypedCodec {
     final formatMagic = u32();
     final formatVersion = u32();
     if (formatMagic != magic ||
-        (formatVersion != version && formatVersion != 140)) {
+        (formatVersion < 140 || formatVersion > version)) {
       throw const FormatException('Unsupported typed bytecode format');
     }
     final entry = u32();
@@ -223,6 +223,7 @@ abstract final class TypedCodec {
       exceptionRegions,
       completionJumps,
       fieldSlotCount,
+      sourceMap,
     ) = _readMetadata(
       ByteData.view(buffer, offset, metadataLength),
       classCount,
@@ -235,6 +236,7 @@ abstract final class TypedCodec {
       exceptionRegionCount,
       completionJumpCount,
       hasFieldSlotCount: formatVersion >= 141,
+      hasSourceMap: formatVersion >= 142,
     );
     offset += metadataLength;
     final integers = List.generate(integerCount, (_) {
@@ -269,6 +271,7 @@ abstract final class TypedCodec {
       exceptionRegions: exceptionRegions,
       completionJumps: completionJumps,
       entryFunction: entry,
+      sourceMap: sourceMap,
     );
   }
 
@@ -430,6 +433,15 @@ abstract final class TypedCodec {
       u32(completion.targetDepth);
     }
     u32(program.fieldSlotCount);
+    final sourceMap = program.sourceMap;
+    strings(sourceMap.uris);
+    u32(sourceMap.entries.length ~/ 4);
+    for (var i = 0; i < sourceMap.entries.length; i += 4) {
+      u32(sourceMap.entries[i]);
+      u32(sourceMap.entries[i + 1] + 1);
+      u32(sourceMap.entries[i + 2]);
+      u32(sourceMap.entries[i + 3]);
+    }
     return bytes.takeBytes();
   }
 
@@ -444,6 +456,7 @@ abstract final class TypedCodec {
     List<TypedExceptionRegion>,
     List<TypedCompletionJump>,
     int,
+    TypedSourceMap,
   )
   _readMetadata(
     ByteData input,
@@ -457,6 +470,7 @@ abstract final class TypedCodec {
     int exceptionRegionCount,
     int completionJumpCount, {
     bool hasFieldSlotCount = true,
+    bool hasSourceMap = true,
   }) {
     var offset = 0;
     void require(int count) {
@@ -826,6 +840,23 @@ abstract final class TypedCodec {
       (_) => TypedCompletionJump(u32(), u32(), u32()),
     );
     final fieldSlotCount = hasFieldSlotCount ? u32() : 0;
+    var sourceMap = TypedSourceMap.empty;
+    if (hasSourceMap) {
+      final uriCount = u32();
+      require(uriCount * 4);
+      final uris = List.generate(uriCount, (_) => string());
+      final entryCount = u32();
+      require(entryCount * 16);
+      final entries = <int>[
+        for (var i = 0; i < entryCount; i++) ...[
+          u32(),
+          u32() - 1,
+          u32(),
+          u32(),
+        ],
+      ];
+      sourceMap = TypedSourceMap(uris, entries);
+    }
     if (offset != input.lengthInBytes) {
       throw const FormatException('Invalid typed class metadata length');
     }
@@ -840,6 +871,7 @@ abstract final class TypedCodec {
       exceptionRegions,
       completionJumps,
       fieldSlotCount,
+      sourceMap,
     );
   }
 

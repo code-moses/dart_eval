@@ -48,6 +48,7 @@ import 'primitive_optimization.dart';
 import 'weak_reachability.dart';
 import '../member/member.dart';
 import '../member/member_name.dart';
+import '../source_positions.dart';
 
 List<int> _defaultTypeArguments(CompilerContext context, int functionId) {
   final parameters = context.functionTypeParameters[functionId];
@@ -87,6 +88,9 @@ final class TypedOperation extends cfg.Operation {
   final bool terminal;
   final Set<int> clobbers;
   final cfg.Variant? fixedVariant;
+
+  /// Index of this operation's source location in [TypedBackend], or -1.
+  int position = -1;
   @override
   cfg.SSA? get writesTo => result;
   @override
@@ -124,14 +128,15 @@ final class TypedOperation extends cfg.Operation {
     terminal: terminal,
     clobbers: clobbers,
     fixedVariant: fixedVariant,
-  );
+  )..position = position;
 }
 
 final class _Bytes extends cfg.Instruction {
-  _Bytes(this.code, [this.immediate, this.otherTarget]);
+  _Bytes(this.code, [this.immediate, this.otherTarget, this.position = -1]);
   int code;
   final int? immediate;
   final int? otherTarget;
+  final int position;
   int get length => code < 0
       ? 0
       : TypedOp.instructions[code].length +
@@ -584,11 +589,13 @@ class TypedBackend {
     }
     final bytes = BytesBuilder();
     final functions = <TypedFunction>[];
+    final bases = <int>[];
     var fieldSlotCount = 0;
     for (var index = 0; index < compiled.length; index++) {
       final function = compiled[index];
       final functionId = reachable[index];
       final base = bytes.length;
+      bases.add(base);
       final code = function.code;
       final data = ByteData.sublistView(code);
       for (var pc = 0; pc < code.length;) {
@@ -635,6 +642,7 @@ class TypedBackend {
     }
     return TypedProgram(
       bytes.takeBytes(),
+      sourceMap: _sourceMap(compiled, bases),
       integers: integers,
       doubles: doubles,
       objects: objects,
@@ -991,6 +999,52 @@ class TypedBackend {
         : ['f${name}G', if (!commutative) 'g${name}F'];
   }
 
+  final _sourceLocations = <SourceLocation>[];
+  final _sourceLocationIndices = <SourceLocation, int>{};
+  final _nodeSourceLocations = HashMap<AstNode, int>.identity();
+
+  /// Index of [node]'s location in [_sourceLocations], or -1 if unknown.
+  int _sourceLocationIndex(AstNode node) =>
+      _nodeSourceLocations[node] ??= switch (SourcePositions.locate(node)) {
+        null => -1,
+        final location => _sourceLocationIndices.putIfAbsent(location, () {
+          _sourceLocations.add(location);
+          return _sourceLocations.length - 1;
+        }),
+      };
+
+  /// Combine per-function location runs into a program source map.
+  TypedSourceMap _sourceMap(List<_FunctionCode> compiled, List<int> bases) {
+    if (!context.emitSourceMap) return TypedSourceMap.empty;
+    final uris = <String>[];
+    final uriIndices = <String, int>{};
+    final entries = <int>[];
+    var previous = -2;
+    for (var index = 0; index < compiled.length; index++) {
+      final positions = compiled[index].positions;
+      for (var i = 0; i < positions.length; i += 2) {
+        final location = positions[i + 1];
+        if (location == previous) continue;
+        previous = location;
+        entries.add(bases[index] + positions[i]);
+        if (location < 0) {
+          entries.addAll(const [-1, 0, 0]);
+          continue;
+        }
+        final source = _sourceLocations[location];
+        entries.addAll([
+          uriIndices.putIfAbsent(source.uri, () {
+            uris.add(source.uri);
+            return uris.length - 1;
+          }),
+          source.line,
+          source.column,
+        ]);
+      }
+    }
+    return TypedSourceMap(uris, entries);
+  }
+
   int _double(double value) {
     // Keep bit-distinct constants such as -0.0 separate.
     doubles.add(value);
@@ -1009,7 +1063,10 @@ class _LoweringSession {
 
     // Skip the clone's SSA reindex: optimizePrimitives and lower() mutate the
     // copy before emit() rebuilds SSA metadata itself.
-    sourceGraph = b.context.ssaFunctionGraphs[id]!.clone(refresh: false);
+    sourceGraph = SourcePositions.cloneGraph(
+      b.context.ssaFunctionGraphs[id]!,
+      refresh: false,
+    );
     optimizePrimitives(
       sourceGraph,
       filledListConstructorId:
@@ -1460,7 +1517,14 @@ class _LoweringSession {
           ),
         );
       }
+      // Source location of the IR operation each lowered index started at.
+      final marks = <int, int>{};
+      var sourceLocation = -1;
       for (final op in block.code) {
+        if (SourcePositions.of(op) case final node?) {
+          sourceLocation = b._sourceLocationIndex(node);
+        }
+        marks[lowered.length] = sourceLocation;
         if (op is generators.BeginGenerator) {
           lowered.add(
             TypedOperation(
@@ -2460,6 +2524,11 @@ class _LoweringSession {
           ),
         });
       }
+      var position = -1;
+      for (var index = 0; index < lowered.length; index++) {
+        position = marks[index] ?? position;
+        if (lowered[index] case final TypedOperation op) op.position = position;
+      }
       block.code
         ..clear()
         ..addAll(lowered);
@@ -2584,7 +2653,7 @@ class _LoweringSession {
       selectVariants: TypedBackend._variantsFor,
       create: (op, _) {
         if (op.fixedVariant != null) {
-          return _Bytes(op.codes.single, op.immediate);
+          return _Bytes(op.codes.single, op.immediate, null, op.position);
         }
         final code = op.codes.firstWhere((code) {
           final spec = TypedOp.instructions[code];
@@ -2596,7 +2665,7 @@ class _LoweringSession {
               (matches(spec.inputs) ||
                   spec.commutative && matches(spec.inputs.reversed));
         }, orElse: () => throw StateError('No opcode matches allocated $op'));
-        return _Bytes(code, op.immediate, op.otherTarget);
+        return _Bytes(code, op.immediate, op.otherTarget, op.position);
       },
     );
     graph.removePhiNodes(
@@ -2679,7 +2748,12 @@ class _LoweringSession {
           block.key: <_Bytes>[
             for (final instruction in block.value.cast<_Bytes>()) ...[
               if (instruction.code >= 0)
-                _Bytes(instruction.code, instruction.immediate),
+                _Bytes(
+                  instruction.code,
+                  instruction.immediate,
+                  null,
+                  instruction.position,
+                ),
               if (instruction.otherTarget != null)
                 _Bytes(TypedOp.jump, instruction.otherTarget),
             ],
@@ -2738,10 +2812,21 @@ class _LoweringSession {
       );
     }
     final bytes = BytesBuilder();
+    // Start of each run of instructions sharing a source location, as
+    // (local pc, location index) pairs. A function starts without one.
+    final positions = <int>[0, -1];
     for (final block in assembled.values) {
       for (final instruction in block) {
         final code = instruction.code;
         final spec = TypedOp.instructions[code];
+        final position = instruction.position;
+        if (position >= 0 && position != positions.last) {
+          if (positions[positions.length - 2] == bytes.length) {
+            positions.last = position;
+          } else {
+            positions.addAll([bytes.length, position]);
+          }
+        }
         final end =
             bytes.length + spec.length + (code >= TypedOp.extendedBase ? 1 : 0);
         if (code >= TypedOp.extendedBase) {
@@ -2776,6 +2861,7 @@ class _LoweringSession {
       signature.result == null
           ? null
           : TypedArgumentKind.values[signature.result!.index],
+      positions,
     );
   }
 }
@@ -2787,8 +2873,12 @@ class _FunctionCode {
     this.argumentKinds,
     this.outgoing,
     this.resultKind,
+    this.positions,
   );
   final Uint8List code;
+
+  /// Flat (local pc, source location index) pairs, see [_LoweringSession].
+  final List<int> positions;
   final List<int> spills;
   final List<TypedArgumentKind> argumentKinds;
   final int outgoing;

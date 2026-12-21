@@ -1,3 +1,5 @@
+import 'typed_source_map.dart';
+
 /// Representation of an argument before assigning call registers.
 enum TypedArgumentKind { integer, doublePrecision, boolean, string, object }
 
@@ -96,6 +98,9 @@ class TypedFunction {
   final bool needsFrameStorage;
 
   TypedCallLayout get callLayout => TypedCallLayout(argumentKinds);
+
+  /// Source locations of the program containing this function.
+  TypedSourceMap get sourceMap => TypedSourceMap.empty;
 
   /// Validation needs the overflow size without allocating argument locations.
   int get argumentOverflowCount {

@@ -8,6 +8,7 @@ import 'package:dart_eval/src/eval/compiler/helpers/promotion.dart';
 import 'package:dart_eval/src/eval/compiler/variable/value_facts.dart';
 import 'package:dart_eval/src/eval/compiler/model/label.dart';
 import 'package:dart_eval/src/eval/compiler/model/override_spec.dart';
+import 'package:dart_eval/src/eval/compiler/source_positions.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
 import 'package:dart_eval/src/eval/compiler/variable/binding.dart';
@@ -272,6 +273,7 @@ class CompilerContext with ScopeContext {
   final Map<int, ControlFlowGraph> ssaFunctionGraphs = {};
   final Map<int, String> functionNames = {};
   final Map<int, String> functionDisplayNames = {};
+
   final Map<int, MachineFunctionSignature> functionSignatures = {};
   final Map<int, MachineRepresentation> globalRepresentations = {};
   final Set<int> globalsLate = {};
@@ -331,6 +333,9 @@ class CompilerContext with ScopeContext {
   int beginFunction(String name, {String? displayName}) {
     finishMethod();
     flowReachable = true;
+    // A function body is often compiled while another function's expression
+    // is current; its prologue must not point at that expression.
+    sourceNode = null;
     final id = _nextFunctionId++;
     currentFunctionId = id;
     funcLabel = label(name);
@@ -908,8 +913,16 @@ class CompilerContext with ScopeContext {
       _builder = BasicBlockBuilder(activeGraph, [orphan], _builder);
     }
     blockCode.add(op);
+    if (sourceNode case final node?) SourcePositions.attach(op, node);
     if (isTerminatorOp(op)) _flowTerminated = true;
   }
+
+  /// Whether the backend records bytecode source locations.
+  bool emitSourceMap = true;
+
+  /// The innermost statement or expression being compiled. Operations pushed
+  /// while it is set map back to it in stack traces.
+  AstNode? sourceNode;
 
   List<Operation> commit() {
     final code = blockCode;
