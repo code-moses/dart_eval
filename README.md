@@ -155,6 +155,9 @@
 >   "`List<dynamic>` is not a subtype of `$Value`" on the iteration that took the `continue`):
 >   the fall-through and `continue` paths now both reconcile to the loop-entry box state
 >   before they meet at the continue target
+> - `break`/`continue` in an `else` branch no longer misplace every local allocated after the
+>   `if` statement (which crashed with e.g. "`$String` is not a subtype of `String`"): the
+>   else branch's unwinding lowered the compiler's frame offset without restoring it
 > - A loop whose body always returns or throws (`for (final x in xs) { if (x < 3) continue;
 >   return x; }`) loops correctly through `continue` instead of jumping past the end of the
 >   program, and no longer makes the compiler treat the loop itself as always returning:
@@ -194,7 +197,7 @@
 >   bridge class with `[]`/`[]=` plus `addSource` top-level getters — so scripts are compiled
 >   and cached once as EVC bytecode while host values change freely between executions.
 >
-> All fixes are covered by regression tests; the full test suite passes (624 tests,
+> All fixes are covered by regression tests; the full test suite passes (626 tests,
 > none skipped). [test/dart_semantics_test.dart](test/dart_semantics_test.dart) additionally
 > asserts, feature by feature, that evaluated code matches what the equivalent native Dart
 > program produces.

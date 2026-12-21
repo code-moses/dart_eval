@@ -1207,6 +1207,56 @@ void main() {
     });
   });
 
+  group('break and continue in branches', () {
+    test('break in an else branch', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              final s = 'v$i';
+              if (i < 1) {
+                log += 'then;';
+              } else {
+                log += 'else;';
+                break;
+              }
+              final t = 'tail$i';
+              log += t;
+            }
+            final after = true;
+            return '$log|$after';
+          }
+        '''),
+        $String('then;tail0else;|true'),
+      );
+    });
+
+    test('continue in an else branch', () {
+      expect(
+        run(r'''
+          String main() {
+            var log = '';
+            for (var i = 0; i < 3; i++) {
+              final s = 'v$i';
+              if (i != 1) {
+                log += 'then$s;';
+              } else {
+                final u = 'u';
+                log += 'else$u;';
+                continue;
+              }
+              final t = 'tail$i;';
+              log += t;
+            }
+            return log;
+          }
+        '''),
+        $String('thenv0;tail0;elseu;thenv2;tail2;'),
+      );
+    });
+  });
+
   group('Type test semantics', () {
     test('is/is! respect the class hierarchy and num supertypes', () {
       expect(

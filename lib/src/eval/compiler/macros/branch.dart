@@ -68,9 +68,13 @@ StatementInfo macroBranch(
   if (elseBranch != null) {
     ctx.beginAllocScope();
     final label = CompilerLabel(LabelType.branch, -1, (ctx) {
-      ctx.endAllocScope();
+      // Like the then-branch label: pop the else-branch and condition scopes
+      // without closing them, as break/continue restore the context
+      // afterwards but not its scopeFrameOffset, which endAllocScope would
+      // lower and so misplace every allocation after the branch.
+      ctx.endAllocScopeQuiet();
       ctx.resolveBranchStateDiscontinuity(initialState);
-      ctx.endAllocScope();
+      ctx.endAllocScopeQuiet();
       return -1;
     });
     ctx.labels.add(label);
