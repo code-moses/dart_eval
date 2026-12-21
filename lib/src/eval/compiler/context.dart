@@ -923,6 +923,10 @@ class CompilerContext with ScopeContext {
   /// Whether the backend records bytecode source locations.
   bool emitSourceMap = true;
 
+  /// See [Compiler.softNullableCasts] and [Compiler.softNumericCasts].
+  bool softNullableCasts = false;
+  bool softNumericCasts = false;
+
   /// The innermost statement or expression being compiled. Operations pushed
   /// while it is set map back to it in stack traces.
   AstNode? sourceNode;

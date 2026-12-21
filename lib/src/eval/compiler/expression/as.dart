@@ -1,4 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:control_flow_graph/control_flow_graph.dart' show Assign;
+import 'package:dart_eval/src/eval/compiler/builtins.dart';
+import 'package:dart_eval/src/eval/compiler/invocation/resolver.dart';
 import 'package:dart_eval/dart_eval_bridge.dart';
 import 'package:dart_eval/src/eval/compiler/context.dart';
 import 'package:dart_eval/src/eval/compiler/expression/expression.dart';
@@ -34,6 +37,16 @@ Variable compileAsExpression(AsExpression e, CompilerContext ctx) {
       result.binding?.rebind(result);
     }
     return result;
+  }
+
+  if (ctx.softNumericCasts) {
+    final converted = _softNumericCast(ctx, V, slot, e);
+    if (converted != null) return converted;
+  }
+  if (ctx.softNullableCasts &&
+      slot.nullable &&
+      !V.type.isAssignableTo(ctx, slot, forceAllowDynamic: false)) {
+    return _softNullableCast(ctx, V.boxIfNeeded(ctx), slot, e);
   }
 
   V = V.boxIfNeeded(ctx);
@@ -149,4 +162,102 @@ Variable compileAsExpression(AsExpression e, CompilerContext ctx) {
   V = update(V, slot);
 
   return V;
+}
+
+/// `x as T?` with [CompilerContext.softNullableCasts]: a value that isn't a
+/// `T?` yields null instead of throwing. The operand is never promoted, since
+/// the result can differ from it.
+Variable _softNullableCast(
+  CompilerContext ctx,
+  Variable value,
+  TypeRef slot,
+  AsExpression e,
+) {
+  final output = ctx.svar('soft_cast');
+  macroBranch(
+    ctx,
+    null,
+    condition: (ctx) => compileTypeTest(ctx, value, slot, source: e),
+    thenBranch: (ctx, _) {
+      ctx.pushOp(Assign(output, value.boxIntoFreshSlot(ctx).ssa));
+      return StatementInfo();
+    },
+    elseBranch: (ctx, _) {
+      ctx.pushOp(Assign(output, BuiltinValue().push(ctx).ssa));
+      return StatementInfo();
+    },
+    source: e,
+  );
+  return Variable.of(ctx, output, slot, rep: ValueRep.boxed);
+}
+
+/// `x as int` and `x as double` with [CompilerContext.softNumericCasts]: a
+/// num converts with `toInt()` or `toDouble()` instead of throwing. Returns
+/// null when the cast needs no conversion. The operand is never promoted,
+/// since the result can differ from it.
+Variable? _softNumericCast(
+  CompilerContext ctx,
+  Variable value,
+  TypeRef slot,
+  AsExpression e,
+) {
+  final target = slot.erasedExtensionType.withNullable(false);
+  final toInt = target.isSpec(CoreTypes.int);
+  if (!toInt && !target.isSpec(CoreTypes.double)) return null;
+  final source = value.type.erasedExtensionType;
+  if (source.isAssignableTo(ctx, target, forceAllowDynamic: false)) {
+    return null;
+  }
+  final method = toInt ? 'toInt' : 'toDouble';
+  final num = CoreTypes.num.ref(ctx);
+  if (source.isAssignableTo(ctx, num, forceAllowDynamic: false)) {
+    return CallResolver(ctx).invokeOperator(value, method, const []).result;
+  }
+  value = value.boxIfNeeded(ctx);
+  final output = ctx.svar('soft_numeric_cast');
+  macroBranch(
+    ctx,
+    null,
+    condition: (ctx) => compileTypeTest(ctx, value, num, source: e),
+    thenBranch: (ctx, _) {
+      // Detached from the operand's binding, so the call doesn't read the
+      // local's declared type back through it.
+      final asNum = value.withType(num)..binding = null;
+      final converted = CallResolver(
+        ctx,
+      ).invokeOperator(asNum, method, const []).result;
+      ctx.pushOp(Assign(output, converted.boxIntoFreshSlot(ctx).ssa));
+      return StatementInfo();
+    },
+    elseBranch: (ctx, _) {
+      // Not a num: null where the target allows it, otherwise a TypeError.
+      if (slot.nullable && ctx.softNullableCasts) {
+        ctx.pushOp(Assign(output, BuiltinValue().push(ctx).ssa));
+        return StatementInfo();
+      }
+      if (slot.nullable) {
+        macroBranch(
+          ctx,
+          null,
+          condition: (ctx) => Variable.ssa(
+            ctx,
+            IsNull(ctx.svar('cast_null'), value.ssa),
+            CoreTypes.bool.ref(ctx),
+            rep: ValueRep.bool,
+          ),
+          thenBranch: (ctx, _) => StatementInfo(),
+          elseBranch: (ctx, _) {
+            compileTypeAssertion(ctx, value, slot, source: e);
+            return StatementInfo();
+          },
+        );
+      } else {
+        compileTypeAssertion(ctx, value, slot, source: e);
+      }
+      ctx.pushOp(Assign(output, value.ssa));
+      return StatementInfo();
+    },
+    source: e,
+  );
+  return Variable.of(ctx, output, slot, rep: ValueRep.boxed);
 }

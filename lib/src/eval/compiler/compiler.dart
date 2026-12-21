@@ -141,6 +141,19 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
   /// only function and library names.
   bool emitSourceMap = true;
 
+  /// C#-style soft casts: when enabled, `value as T?` evaluates to null if
+  /// the value is not a `T?`, instead of throwing. Casts to non-nullable
+  /// types stay strict. Off by default (standard Dart semantics).
+  bool softNullableCasts = false;
+
+  /// Tolerant numeric casts: when enabled, `value as int` and
+  /// `value as double` convert a num with `toInt()` or `toDouble()` instead
+  /// of throwing, also for `dynamic` and `Object` values holding a num at
+  /// runtime. Null and non-numeric values still throw, unless the target is
+  /// nullable and the value null, or [softNullableCasts] applies. Off by
+  /// default (standard Dart semantics).
+  bool softNumericCasts = false;
+
   // Add a plugin, which will only be run once.
   @override
   void addPlugin(EvalPlugin plugin) {
@@ -282,7 +295,10 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
     _bridgeStaticFunctionIdx = 0;
 
     // Create a compilation context
-    _ctx = CompilerContext(version: version)..emitSourceMap = emitSourceMap;
+    _ctx = CompilerContext(version: version)
+      ..emitSourceMap = emitSourceMap
+      ..softNullableCasts = softNullableCasts
+      ..softNumericCasts = softNumericCasts;
 
     for (final plugin in _plugins) {
       if (!_appliedPlugins.contains(plugin.identifier)) {
