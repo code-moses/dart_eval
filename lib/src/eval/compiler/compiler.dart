@@ -8,6 +8,7 @@ import 'package:dart_eval/src/eval/compiler/declaration/field.dart';
 import 'package:dart_eval/src/eval/compiler/model/diagnostic_mode.dart';
 import 'package:dart_eval/src/eval/compiler/model/library.dart';
 import 'package:dart_eval/src/eval/compiler/source.dart';
+import 'package:dart_eval/src/eval/compiler/source_map_builder.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/program.dart';
 import 'package:dart_eval/src/eval/bridge/declaration.dart';
@@ -101,6 +102,13 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
   /// root cause of most "is not a subtype of $Instance/$Value" crashes — into
   /// an immediate, located failure. Off by default; adds runtime overhead.
   var verifyBoxing = false;
+
+  /// When enabled (the default), the compiler emits a map from bytecode ops to
+  /// their source locations (file, line, column and enclosing function). The
+  /// runtime uses it to produce source-level stack traces for exceptions.
+  /// Disable to produce slightly smaller EVC files; stack traces then fall
+  /// back to bytecode offsets.
+  var emitSourceMap = true;
 
   // Add a plugin, which will only be run once.
   @override
@@ -214,7 +222,8 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
     _ctx = CompilerContext(0, version: version)
       ..softNullableCasts = softNullableCasts
       ..softNumericCasts = softNumericCasts
-      ..verifyBoxing = verifyBoxing;
+      ..verifyBoxing = verifyBoxing
+      ..sourceMap = emitSourceMap ? SourceMapBuilder() : null;
 
     for (final plugin in _plugins) {
       if (!_appliedPlugins.contains(plugin.identifier)) {
@@ -243,6 +252,16 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
 
     for (final source in cleanupList) {
       _cachedParsedSources.remove(source);
+    }
+
+    final sourceMap = _ctx.sourceMap;
+    if (sourceMap != null) {
+      for (final unit in units) {
+        final root = unit.declarations.firstOrNull?.root;
+        if (root is CompilationUnit) {
+          sourceMap.registerUnit(root, unit.uri.toString());
+        }
+      }
     }
 
     // Map unit sources into a Set of [Library]s using [_buildLibraries].
@@ -610,6 +629,8 @@ class Compiler implements BridgeDeclarationRegistry, EvalPluginRegistry {
       globalInitializers,
       _ctx.enumValueIndices,
       _ctx.runtimeOverrideMap,
+      sourceMap: _ctx.sourceMap?.entries ?? const [],
+      sourceMapStrings: _ctx.sourceMap?.strings ?? const [],
     );
   }
 

@@ -26,6 +26,7 @@ import 'package:dart_eval/src/eval/runtime/type.dart';
 
 import 'exception.dart';
 import 'ops/all_ops.dart';
+import 'source_map.dart';
 
 part 'ops/primitives.dart';
 
@@ -91,7 +92,7 @@ class _UnloadedEnumValues {
 ///
 class Runtime {
   /// The current runtime version code
-  static const int versionCode = 83;
+  static const int versionCode = 84;
 
   /// Construct a runtime from EVC bytecode. When possible, use the
   /// [Runtime.ofProgram] constructor instead to reduce loading time.
@@ -118,7 +119,8 @@ class Runtime {
       bridgeFuncMappings = program.bridgeFunctionMappings,
       bridgeEnumMappings = program.enumMappings,
       globalInitializers = program.globalInitializers,
-      overrideMap = program.overrideMap {
+      overrideMap = program.overrideMap,
+      sourceMap = SourceMap(program.sourceMap, program.sourceMapStrings) {
     declarations = program.topLevelDeclarations;
     constantPool.addAll(program.constantPool);
     program.instanceDeclarations.forEach((file, $class) {
@@ -175,6 +177,7 @@ class Runtime {
     final encodedGlobalInitializers = _readString();
     final encodedBridgeEnumMappings = _readString();
     final encodedOverrideMap = _readString();
+    final encodedSourceMap = _readString();
 
     declarations =
         (json
@@ -250,6 +253,12 @@ class Runtime {
     overrideMap = (json.decode(encodedOverrideMap) as Map)
         .cast<String, List>()
         .map((key, value) => MapEntry(key, OverrideSpec(value[0], value[1])));
+
+    final decodedSourceMap = json.decode(encodedSourceMap) as List;
+    sourceMap = SourceMap(
+      (decodedSourceMap[0] as List).cast<int>(),
+      (decodedSourceMap[1] as List).cast<String>(),
+    );
 
     _setupBridging();
 
@@ -475,6 +484,9 @@ class Runtime {
   final globals = List<Object?>.filled(20000, null);
   var globalInitializers = <int>[];
   var overrideMap = <String, OverrideSpec>{};
+
+  /// Maps bytecode ops to source locations, for stack traces.
+  var sourceMap = SourceMap.empty();
   final _permissions = <String, List<Permission>>{};
   final _typeAutowrappers = <TypeAutowrapper>[];
 

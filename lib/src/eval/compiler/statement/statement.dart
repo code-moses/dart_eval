@@ -28,6 +28,26 @@ StatementInfo compileStatement(
   CompilerContext ctx, {
   bool skipClassBoxing = false,
 }) {
+  final previousSourceNode = ctx.currentSourceNode;
+  ctx.currentSourceNode = s;
+  try {
+    return _compileStatement(
+      s,
+      expectedReturnType,
+      ctx,
+      skipClassBoxing: skipClassBoxing,
+    );
+  } finally {
+    ctx.currentSourceNode = previousSourceNode;
+  }
+}
+
+StatementInfo _compileStatement(
+  Statement s,
+  AlwaysReturnType? expectedReturnType,
+  CompilerContext ctx, {
+  bool skipClassBoxing = false,
+}) {
   try {
     if (s is Block) {
       return compileBlock(

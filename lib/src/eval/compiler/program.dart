@@ -24,8 +24,10 @@ class Program {
     this.runtimeTypes,
     this.globalInitializers,
     this.enumMappings,
-    this.overrideMap,
-  );
+    this.overrideMap, {
+    this.sourceMap = const [],
+    this.sourceMapStrings = const [],
+  });
 
   /// Global bytecode offsets of the program's top-level declarations.
   Map<int, Map<String, int>> topLevelDeclarations;
@@ -75,6 +77,16 @@ class Program {
   /// The program's bytecode.
   List<EvcOp> ops;
 
+  /// Run-length encoded map from bytecode op indices to source locations,
+  /// as flat 5-int entries `[opIndex, fileIndex, line, column,
+  /// functionNameIndex]`. Indices refer to [sourceMapStrings]; a fileIndex of
+  /// -1 marks ops with no known source. Empty if the program was compiled
+  /// without a source map.
+  List<int> sourceMap;
+
+  /// String table (file URIs and function names) for [sourceMap].
+  List<String> sourceMapStrings;
+
   /// Write the program to a [Uint8List], to be loaded by a [Runtime].
   Uint8List write() {
     final b = BytesBuilder(copy: false);
@@ -116,6 +128,7 @@ class Program {
         (key, value) => MapEntry(key, [value.offset, value.versionConstraint]),
       ),
     );
+    _writeMetaBlock(b, [sourceMap, sourceMapStrings]);
 
     for (final op in ops) {
       b.add(Runtime.opcodeFrom(op));

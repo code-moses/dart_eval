@@ -13,6 +13,7 @@ int beginMethod(
   String name,
 ) {
   final position = ctx.out.length;
+  ctx.currentSourceNode = scopeHost;
   var op = PushScope.make(ctx.library, offset, name);
   ctx.pushOp(op, PushScope.len(op));
   return position;

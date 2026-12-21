@@ -35,6 +35,20 @@ Variable compileExpression(
   CompilerContext ctx, [
   TypeRef? bound,
 ]) {
+  final previousSourceNode = ctx.currentSourceNode;
+  ctx.currentSourceNode = e;
+  try {
+    return _compileExpression(e, ctx, bound);
+  } finally {
+    ctx.currentSourceNode = previousSourceNode;
+  }
+}
+
+Variable _compileExpression(
+  Expression e,
+  CompilerContext ctx, [
+  TypeRef? bound,
+]) {
   if (ctx.nullShortedReceivers[e] case final receiver?) {
     return receiver;
   }
@@ -133,7 +147,13 @@ Variable? compileExpressionAndDiscardResult(
   Variable? cascadeTarget,
 }) {
   if (canReference(e)) {
-    compileExpressionAsReference(e, ctx, cascadeTarget: cascadeTarget);
+    final previousSourceNode = ctx.currentSourceNode;
+    ctx.currentSourceNode = e;
+    try {
+      compileExpressionAsReference(e, ctx, cascadeTarget: cascadeTarget);
+    } finally {
+      ctx.currentSourceNode = previousSourceNode;
+    }
     return null;
   } else if (e is AssignmentExpression && cascadeTarget != null) {
     // A cascade section like `..a = 1`: the assignment target must resolve

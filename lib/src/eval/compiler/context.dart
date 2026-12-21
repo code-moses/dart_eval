@@ -9,6 +9,7 @@ import 'package:dart_eval/src/eval/compiler/model/override_spec.dart';
 import 'package:dart_eval/src/eval/compiler/optimizer/prescan.dart';
 import 'package:dart_eval/src/eval/compiler/reference.dart';
 import 'package:dart_eval/src/eval/compiler/source.dart';
+import 'package:dart_eval/src/eval/compiler/source_map_builder.dart';
 import 'package:dart_eval/src/eval/compiler/type.dart';
 import 'package:dart_eval/src/eval/compiler/util.dart';
 import 'package:dart_eval/src/eval/compiler/variable.dart';
@@ -201,6 +202,14 @@ class CompilerContext with ScopeContext {
   /// the compiler's belief, surfacing box/unbox drift at its source.
   bool verifyBoxing = false;
 
+  /// Collects the op → source location map used for runtime stack traces.
+  /// Null when [Compiler.emitSourceMap] is disabled.
+  SourceMapBuilder? sourceMap;
+
+  /// The AST node currently being compiled; ops pushed via [pushOp] are
+  /// attributed to it in the [sourceMap].
+  AstNode? currentSourceNode;
+
   String? get currentClassName {
     final currentClass = this.currentClass;
 
@@ -298,6 +307,7 @@ class CompilerContext with ScopeContext {
   @override
   int pushOp(EvcOp op, int length) {
     //print('#: ${op.toString()}');
+    sourceMap?.record(out.length, currentSourceNode);
     out.add(op);
     position += length;
     return out.length - 1;
