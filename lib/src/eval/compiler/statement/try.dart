@@ -17,20 +17,31 @@ StatementInfo compileTryStatement(
 ) {
   int jumpOver = -1;
   if (s.finallyBlock != null) {
+    // The finally block is compiled first; PushFinally runs the try and catch
+    // blocks below as a pseudo-call that returns (or throws) into it.
     final loc = ctx.pushOp(PushFinally.make(-1), PushFinally.LEN);
-    ctx.pushOp(PushReturnFromCatch.make(), PushReturnFromCatch.LEN);
     ctx.beginAllocScope();
+    ctx.pushOp(EnterFinally.make(), EnterFinally.LEN);
+    final completion = Variable.alloc(
+      ctx,
+      CoreTypes.dynamic.ref(ctx),
+      boxed: false,
+    );
     final bodyInfo = compileBlock(s.finallyBlock!, expectedReturnType, ctx);
     if (!bodyInfo.willAlwaysReturn && !bodyInfo.willAlwaysThrow) {
-      /// If the finally block doesn't return, we may need to return the value from the try block
-      ctx.pushOp(Return.make(-2), Return.LEN);
+      // Resume the pending return or exception of the try/catch block, if any
+      ctx.pushOp(
+        ExitFinally.make(completion.scopeFrameOffset),
+        ExitFinally.LEN,
+      );
     }
     ctx.endAllocScope(popValues: true);
     jumpOver = ctx.pushOp(JumpConstant.make(-1), JumpConstant.LEN);
     ctx.rewriteOp(loc, PushFinally.make(ctx.out.length), 0);
   }
 
-  final tryOp = ctx.pushOp(Try.make(-1), Try.LEN);
+  final hasCatch = s.catchClauses.isNotEmpty;
+  final tryOp = hasCatch ? ctx.pushOp(Try.make(-1), Try.LEN) : -1;
 
   final initialState = ctx.saveState();
 
@@ -42,7 +53,9 @@ StatementInfo compileTryStatement(
 
   ctx.resolveBranchStateDiscontinuity(initialState);
 
-  ctx.pushOp(PopCatch.make(), PopCatch.LEN);
+  if (hasCatch) {
+    ctx.pushOp(PopCatch.make(), PopCatch.LEN);
+  }
 
   if (s.finallyBlock == null) {
     jumpOver = ctx.pushOp(JumpConstant.make(-1), JumpConstant.LEN);
@@ -50,11 +63,9 @@ StatementInfo compileTryStatement(
     ctx.pushOp(Return.make(-3), JumpConstant.LEN);
   }
 
-  ctx.rewriteOp(
-    tryOp,
-    Try.make(s.catchClauses.isNotEmpty ? ctx.out.length : -1),
-    0,
-  );
+  if (hasCatch) {
+    ctx.rewriteOp(tryOp, Try.make(ctx.out.length), 0);
+  }
 
   var catchInfo = StatementInfo(-1);
   if (s.catchClauses.isNotEmpty) {

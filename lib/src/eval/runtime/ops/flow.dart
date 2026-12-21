@@ -186,47 +186,19 @@ class Return implements EvcOp {
     if (_location > -1) {
       runtime.returnValue = runtime.frame[_location];
       // A value return may unwind into a pending finally block rather than
-      // the actual caller; mark it so the finally's Return(-2) knows to
-      // complete the return (from the try body as well as from a catch).
+      // the actual caller; mark it so the finally completes the return
+      // (from the try body as well as from a catch).
       runtime.catchControlFlowOutcome = 1;
     } else if (_location == -1) {
       runtime.returnValue = null;
       runtime.catchControlFlowOutcome = 1;
-    } else if (_location == -3) {
-      // Normal completion of a try or catch block guarded by a finally:
+    } else {
+      // -3: normal completion of a try or catch block guarded by a finally:
       // control continues after the try statement once the finally ran.
       runtime.returnValue = null;
       runtime.catchControlFlowOutcome = 0;
-    } else {
-      // -2: end of a finally block.
-      if (runtime.rethrowException != null) {
-        runtime.$throw(runtime.rethrowException!, runtime.rethrowStackTrace);
-        return;
-      }
-      if (!runtime.finallyPendingReturn) {
-        return;
-      }
-      runtime.finallyPendingReturn = false;
-      runtime.returnValue = runtime.returnFromCatch;
     }
-
-    runtime.stack.removeLast();
-    runtime.scopeNameStack.removeLast();
-    if (runtime.stack.isNotEmpty) {
-      runtime.frame = runtime.stack.last;
-      runtime.frameOffset = runtime.frameOffsetStack.removeLast();
-    }
-
-    runtime.catchStack.removeLast();
-    if (runtime.inCatch) {
-      runtime.inCatch = false;
-    }
-
-    final prOffset = runtime.callStack.removeLast();
-    if (prOffset == -1) {
-      throw ProgramExit(0);
-    }
-    runtime._prOffset = prOffset;
+    _returnFromFrame(runtime);
   }
 
   @override
@@ -269,12 +241,9 @@ class ReturnAsync implements EvcOp {
 
     final prOffset = runtime.callStack.removeLast();
     runtime.catchStack.removeLast();
-    if (runtime.inCatch) {
-      if (_location != -3) {
-        runtime.catchControlFlowOutcome = 1;
-      }
-      runtime.inCatch = false;
-    }
+    // May return into a pending finally block, see [Return]
+    runtime.catchControlFlowOutcome = 1;
+    runtime.inCatch = false;
     if (prOffset == -1) {
       throw ProgramExit(0);
     }
@@ -398,11 +367,11 @@ class Try implements EvcOp {
 
   @override
   void run(Runtime runtime) {
-    runtime.catchControlFlowOutcome = -1;
-    runtime.frameOffsetStack.add(runtime.frameOffset);
-    if (_catchOffset > -1) {
-      runtime.catchStack.last.add(_catchOffset);
-    }
+    // A handler is a (program offset, frame offset) pair, see
+    // [Runtime.catchStack]
+    runtime.catchStack.last
+      ..add(_catchOffset)
+      ..add(runtime.frameOffset);
   }
 
   @override
@@ -473,7 +442,7 @@ class PopCatch implements EvcOp {
 
   @override
   void run(Runtime runtime) {
-    runtime.catchStack.last.removeLast();
+    runtime.catchStack.last.length -= 2;
   }
 
   @override
@@ -514,12 +483,18 @@ class PushFinally implements EvcOp {
 
   @override
   void run(Runtime runtime) {
-    runtime.catchStack.last.add(-runtime._prOffset);
+    // Register the finally block (which starts at the next op) as a handler
+    // for exceptions thrown from the try and catch blocks
+    runtime.catchStack.last
+      ..add(-runtime._prOffset)
+      ..add(runtime.frameOffset);
+    // Run the try and catch blocks as a pseudo-call that returns to the
+    // finally block, in the same frame
     runtime.callStack.add(runtime._prOffset);
     runtime.catchStack.add([]);
     runtime.stack.add(runtime.stack.last);
     runtime.scopeNameStack.add(runtime.scopeNameStack.last);
-    runtime.frameOffsetStack.add(runtime.frameOffsetStack.last);
+    runtime.frameOffsetStack.add(runtime.frameOffset);
     runtime._prOffset = _tryOffset;
   }
 
@@ -527,22 +502,112 @@ class PushFinally implements EvcOp {
   String toString() => 'PushFinally (try @$_tryOffset)';
 }
 
-class PushReturnFromCatch implements EvcOp {
-  PushReturnFromCatch(Runtime exec);
+/// How a try or catch block guarded by a finally block completed, saved in
+/// a frame slot while the finally block runs.
+class _FinallyCompletion {
+  const _FinallyCompletion(this.kind, [this.value, this.stackTrace]);
 
-  PushReturnFromCatch.make();
+  static const normal = 0, return_ = 1, throw_ = 2;
+
+  final int kind;
+
+  /// The pending return value or exception.
+  final Object? value;
+
+  /// The stack trace of the pending exception.
+  final EvalStackTrace? stackTrace;
+}
+
+/// First op of a finally block: save how the try or catch block completed
+/// (from [Runtime.catchControlFlowOutcome]) into the next frame slot, to be
+/// resumed by [ExitFinally].
+///
+/// Kept in the frame rather than in the runtime, so that try statements and
+/// calls inside the finally block cannot clobber it.
+class EnterFinally implements EvcOp {
+  EnterFinally(Runtime exec);
+
+  EnterFinally.make();
 
   static const int LEN = Evc.BASE_OPLEN;
 
   @override
   void run(Runtime runtime) {
-    runtime.returnFromCatch = runtime.returnValue;
-    // Latch whether this finally was entered via a return statement; calls
-    // inside the finally body set catchControlFlowOutcome themselves and
-    // must not affect how the finally completes.
-    runtime.finallyPendingReturn = runtime.catchControlFlowOutcome == 1;
+    final _FinallyCompletion completion;
+    if (runtime.catchControlFlowOutcome == _FinallyCompletion.throw_) {
+      // The exception handler already removed the finally block's handler
+      completion = _FinallyCompletion(
+        _FinallyCompletion.throw_,
+        runtime.rethrowException,
+        runtime.rethrowStackTrace,
+      );
+      runtime.rethrowException = null;
+      runtime.rethrowStackTrace = null;
+    } else {
+      // Entered by completing the try or catch block: unregister the finally
+      // block, so exceptions thrown from it propagate to the enclosing handler
+      runtime.catchStack.last.length -= 2;
+      completion = runtime.catchControlFlowOutcome == _FinallyCompletion.return_
+          ? _FinallyCompletion(_FinallyCompletion.return_, runtime.returnValue)
+          : const _FinallyCompletion(_FinallyCompletion.normal);
+    }
+    runtime.catchControlFlowOutcome = -1;
+    runtime.frame[runtime.frameOffset++] = completion;
   }
 
   @override
-  String toString() => 'PushReturnFromCatch ()';
+  String toString() => 'EnterFinally ()';
+}
+
+/// Last op of a finally block that completes normally: resume the completion
+/// of the try or catch block saved by [EnterFinally] in the given frame slot,
+/// i.e. continue after the try statement, complete the pending return, or
+/// rethrow the pending exception.
+class ExitFinally implements EvcOp {
+  ExitFinally(Runtime exec) : _location = exec._readInt16();
+
+  ExitFinally.make(this._location);
+
+  static const int LEN = Evc.BASE_OPLEN + Evc.I16_LEN;
+
+  final int _location;
+
+  @override
+  void run(Runtime runtime) {
+    final completion = runtime.frame[_location] as _FinallyCompletion;
+    switch (completion.kind) {
+      case _FinallyCompletion.throw_:
+        runtime.$throw(completion.value, completion.stackTrace);
+      case _FinallyCompletion.return_:
+        runtime.returnValue = completion.value;
+        // May return into an enclosing finally block, see [Return]
+        runtime.catchControlFlowOutcome = 1;
+        _returnFromFrame(runtime);
+    }
+  }
+
+  @override
+  String toString() => 'ExitFinally (L$_location)';
+}
+
+/// Pop the current frame (or try/finally pseudo-frame) and return to the
+/// caller.
+void _returnFromFrame(Runtime runtime) {
+  runtime.stack.removeLast();
+  runtime.scopeNameStack.removeLast();
+  if (runtime.stack.isNotEmpty) {
+    runtime.frame = runtime.stack.last;
+    runtime.frameOffset = runtime.frameOffsetStack.removeLast();
+  }
+
+  runtime.catchStack.removeLast();
+  if (runtime.inCatch) {
+    runtime.inCatch = false;
+  }
+
+  final prOffset = runtime.callStack.removeLast();
+  if (prOffset == -1) {
+    throw ProgramExit(0);
+  }
+  runtime._prOffset = prOffset;
 }

@@ -1008,6 +1008,203 @@ void main() {
         $String('innerFinally;caught;'),
       );
     });
+
+    test('try/finally without catch whose body completes normally', () {
+      expect(
+        run('''
+          int main() {
+            var r = 0;
+            try {
+              r = 1;
+            } finally {
+              final a = 5;
+              final b = a * 2;
+              r = r + b;
+            }
+            return r;
+          }
+        '''),
+        11,
+      );
+    });
+
+    test('an exception through a finally does not leak into a later one', () {
+      expect(
+        run('''
+          String main() {
+            var log = '';
+            try {
+              try {
+                throw 'A';
+              } finally {
+                log = log + 'f1;';
+              }
+            } catch (e) {
+              log = log + 'caught;';
+            }
+            try {
+              log = log + 'ok;';
+            } finally {
+              log = log + 'f2;';
+            }
+            return log;
+          }
+        '''),
+        $String('f1;caught;ok;f2;'),
+      );
+    });
+
+    test('try/finally inside a finally with a pending exception', () {
+      expect(
+        run('''
+          String main() {
+            var log = '';
+            try {
+              try {
+                throw 'A';
+              } finally {
+                try {
+                  log = log + 'in;';
+                } finally {
+                  log = log + 'inner;';
+                }
+                log = log + 'rest;';
+              }
+            } catch (e) {
+              log = log + 'caught \$e;';
+            }
+            return log;
+          }
+        '''),
+        $String('in;inner;rest;caught A;'),
+      );
+    });
+
+    test('try/finally inside a finally with a pending return', () {
+      expect(
+        run('''
+          var log = '';
+          int f() {
+            try {
+              return 1;
+            } finally {
+              try {
+                log = log + 'in;';
+              } finally {
+                log = log + 'inner;';
+              }
+            }
+          }
+          String main() {
+            final r = f();
+            return '\$r|\$log';
+          }
+        '''),
+        $String('1|in;inner;'),
+      );
+    });
+
+    test('exception thrown from a finally entered normally propagates', () {
+      expect(
+        run('''
+          String main() {
+            var log = '';
+            try {
+              try {
+                log = log + 'try;';
+              } finally {
+                log = log + 'finally;';
+                throw 'B';
+              }
+            } catch (e) {
+              log = log + 'caught \$e;';
+            }
+            return log;
+          }
+        '''),
+        $String('try;finally;caught B;'),
+      );
+    });
+
+    test('a completed try/finally does not catch later exceptions', () {
+      expect(
+        run('''
+          String main() {
+            var log = '';
+            try {
+              try {
+                log = log + 'try;';
+              } finally {
+                log = log + 'finally;';
+              }
+              throw 'X';
+            } catch (e) {
+              log = log + 'caught;';
+            }
+            return log;
+          }
+        '''),
+        $String('try;finally;caught;'),
+      );
+    });
+
+    test('returning from a try keeps the caller\'s locals intact', () {
+      expect(
+        run('''
+          int f() {
+            try {
+              return 1;
+            } catch (e) {
+              return 2;
+            }
+          }
+          int g() {
+            final p = 5;
+            try {
+              return 1;
+            } finally {
+              final z = 3;
+            }
+          }
+          int main() {
+            final a = 10;
+            final b = f();
+            final c = g();
+            final d = 20;
+            return a + b + c + d;
+          }
+        '''),
+        32,
+      );
+    });
+
+    test('a function with try/finally works after it has thrown', () {
+      expect(
+        run('''
+          var log = '';
+          int f(int n) {
+            try {
+              if (n > 0) return n;
+              throw 'negative';
+            } finally {
+              log = log + 'f;';
+            }
+          }
+          String main() {
+            var s = 0;
+            try {
+              f(-1);
+            } catch (e) {
+              s = s + 100;
+            }
+            s = s + f(2);
+            s = s + f(3);
+            return '\$s|\$log';
+          }
+        '''),
+        $String('105|f;f;f;'),
+      );
+    });
   });
 
   group('Type test semantics', () {

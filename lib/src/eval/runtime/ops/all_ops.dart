@@ -203,8 +203,8 @@ class Evc {
   /// [PushFinally]
   static const OP_PUSH_FINALLY = 64;
 
-  /// [PushReturnFromCatch]
-  static const OP_PUSH_RETURN_FROM_CATCH = 65;
+  /// [EnterFinally]
+  static const OP_ENTER_FINALLY = 65;
 
   /// [MaybeBoxNull]
   static const OP_MAYBE_BOX_NULL = 66;
@@ -238,6 +238,9 @@ class Evc {
 
   /// [PushCaughtStackTrace]
   static const OP_PUSH_CAUGHT_STACK_TRACE = 76;
+
+  /// [ExitFinally]
+  static const OP_EXIT_FINALLY = 77;
 
   static List<int> i16b(int i16) {
     final x = ByteData(2);
@@ -354,7 +357,7 @@ final List<OpLoader> ops = [
   (Runtime rt) => throw UnimplementedError(), // 62
   (Runtime rt) => Assert(rt), // 63
   (Runtime rt) => PushFinally(rt), // 64
-  (Runtime rt) => PushReturnFromCatch(rt), // 65
+  (Runtime rt) => EnterFinally(rt), // 65
   (Runtime rt) => MaybeBoxNull(rt), // 66
   (Runtime rt) => PushRuntimeType(rt), // 67
   (Runtime rt) => PushConstantType(rt), // 68
@@ -366,4 +369,5 @@ final List<OpLoader> ops = [
   (Runtime rt) => AssertBoxState(rt), // 74
   (Runtime rt) => Rethrow(rt), // 75
   (Runtime rt) => PushCaughtStackTrace(rt), // 76
+  (Runtime rt) => ExitFinally(rt), // 77
 ];

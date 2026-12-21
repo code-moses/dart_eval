@@ -92,7 +92,7 @@ class _UnloadedEnumValues {
 ///
 class Runtime {
   /// The current runtime version code
-  static const int versionCode = 84;
+  static const int versionCode = 85;
 
   /// Construct a runtime from EVC bytecode. When possible, use the
   /// [Runtime.ofProgram] constructor instead to reduce loading time.
@@ -745,8 +745,10 @@ class Runtime {
         ];
       case PushFinally op:
         return [Evc.OP_PUSH_FINALLY, ...Evc.i32b(op._tryOffset)];
-      case PushReturnFromCatch _:
-        return [Evc.OP_PUSH_RETURN_FROM_CATCH];
+      case EnterFinally _:
+        return [Evc.OP_ENTER_FINALLY];
+      case ExitFinally op:
+        return [Evc.OP_EXIT_FINALLY, ...Evc.i16b(op._location)];
       case MaybeBoxNull op:
         return [Evc.OP_MAYBE_BOX_NULL, ...Evc.i16b(op._reg)];
       case PushRuntimeType op:
@@ -798,19 +800,15 @@ class Runtime {
 
   bool inCatch = false;
 
-  /// 0 = throw, 1 = return, 2 = break, 3 = continue
+  /// How the most recent try or catch block (or function) completed: 0 =
+  /// normally, 1 = return (with [returnValue]), 2 = throw (with
+  /// [rethrowException]). Read by [EnterFinally] when entering a finally
+  /// block, which saves it in the frame.
   int catchControlFlowOutcome = -1;
 
-  /// The exception to be rethrown
+  /// The exception that is being propagated through a finally block, until
+  /// [EnterFinally] saves it in the frame.
   Object? rethrowException;
-
-  /// Last return value from a try or catch block guarded by a finally
-  Object? returnFromCatch;
-
-  /// Whether the finally block currently executing was entered because of a
-  /// return statement (latched from [catchControlFlowOutcome] at finally
-  /// entry, so calls made inside the finally body cannot clobber it)
-  bool finallyPendingReturn = false;
 
   /// [frameOffset]s for each stack frame
   final frameOffsetStack = <int>[0];
@@ -819,8 +817,11 @@ class Runtime {
   /// element from this stack and set [_prOffset] to the popped value.
   final callStack = <int>[0];
 
-  /// The program's catch stack. If a function throws it will pop the last
-  /// element from this stack and set [_prOffset] to the popped value.
+  /// The program's catch stack, with a list of exception handlers for each
+  /// call frame. A handler is a pair of entries: the program offset of the
+  /// catch block (or the negated offset of a finally block), then the
+  /// [frameOffset] to restore. If a function throws, the innermost handler
+  /// is popped and execution continues there.
   final catchStack = <List<int>>[];
 
   /// For each entry into the VM loop ([execute] / [bridgeCall]), the program
@@ -1041,6 +1042,7 @@ class Runtime {
         break;
       }
       stack.removeLast();
+      scopeNameStack.removeLast();
       if (stack.isNotEmpty) {
         frame = stack.last;
         frameOffset = frameOffsetStack.removeLast();
@@ -1051,8 +1053,11 @@ class Runtime {
         throw WrappedException(unwrapped, trace);
       }
     }
+    final handlerFrameOffset = catchFrame.removeLast();
     var catchOffset = catchFrame.removeLast();
     if (catchOffset < 0) {
+      // A finally block: it rethrows the exception when it completes
+      catchControlFlowOutcome = 2;
       rethrowException = exception;
       rethrowStackTrace = trace;
       catchOffset = -catchOffset;
@@ -1060,7 +1065,7 @@ class Runtime {
       inCatch = true;
     }
     caughtStackTrace = trace;
-    frameOffset = frameOffsetStack.last;
+    frameOffset = handlerFrameOffset;
     returnValue = exception is WrappedException
         ? exception.exception
         : exception;

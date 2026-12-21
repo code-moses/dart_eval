@@ -105,6 +105,13 @@
 >   yields the target's final value
 > - `finally` blocks preserve a pending `return` from the try body (previously the value was
 >   lost and the function returned null)
+> - try/catch/finally bookkeeping: a `try`/`finally` without `catch` whose body completes
+>   normally no longer crashes (`RangeError` in `PopCatch`); an exception that passed through
+>   one `finally` is no longer rethrown by later ones; a `try`/`finally` inside a `finally`
+>   keeps the outer block's pending return or exception; a completed `finally` no longer
+>   catches later exceptions of its function; and returning from inside a `try` no longer
+>   corrupts the caller's local variables. The pending completion of a try block now lives in
+>   a frame slot instead of runtime-global fields
 > - Boxing a list preserves its identity, so aliased references observe mutations
 >   (`final b = a; b.add(4);` changes `a.length`) — boxing previously copied the list
 > - Cascade property assignments (`Box()..a = 1..b = 2`) mutate the actual target instead of
@@ -178,7 +185,7 @@
 >   `rethrow` and `finally` keep the original throw site, and `StackTrace.current` works
 >   (previously it failed to compile) and returns the evaluated code's trace
 > - Set `Compiler.emitSourceMap = false` for smaller EVC files; traces then fall back to
->   bytecode offsets. The EVC format version is now 84, so cached `.evc` files must be
+>   bytecode offsets. The EVC format version is now 85, so cached `.evc` files must be
 >   recompiled
 >
 > **Documented patterns**
@@ -187,7 +194,7 @@
 >   bridge class with `[]`/`[]=` plus `addSource` top-level getters — so scripts are compiled
 >   and cached once as EVC bytecode while host values change freely between executions.
 >
-> All fixes are covered by regression tests; the full test suite passes (616 tests,
+> All fixes are covered by regression tests; the full test suite passes (624 tests,
 > none skipped). [test/dart_semantics_test.dart](test/dart_semantics_test.dart) additionally
 > asserts, feature by feature, that evaluated code matches what the equivalent native Dart
 > program produces.
