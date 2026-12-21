@@ -275,6 +275,7 @@ class TypedFrame {
         } else {
           child.function = callee;
         }
+        child.pc = -1;
       } else {
         child = _child = TypedFrame(callee, this);
       }
@@ -453,6 +454,11 @@ class TypedFrame {
   TypedFrame? _child;
   TypedFrame? _alternateChild;
   int returnPc = -1;
+
+  /// Bytecode position just past the opcode of the last instruction in this
+  /// frame that may throw, for stack traces. Callers record their call site
+  /// in their child's [returnPc] instead.
+  int pc = -1;
 
   /// A suspended invocation must never be reused by its former caller.
   /// Ordinary calls and returns do not inspect async state.

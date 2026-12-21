@@ -2185,7 +2185,9 @@ abstract final class TypedMachine {
       );
       out.writeln('$pad $next');
       return;
-    } else if (op.immediate != 'none') {
+    }
+    if (op.mayThrow && !cold) out.writeln('$pad frame.pc = pc;');
+    if (op.immediate != 'none') {
       out.writeln(
         '$pad final index = code[pc] | (code[pc + 1] << 8); pc += 2;',
       );
@@ -2224,6 +2226,7 @@ abstract final class TypedMachine {
               cold.s = s;
               cold.c = c;
               cold.frame = frame;
+              frame.pc = pc;
               _dispatchCold(program, cold, runtime);
               pc = cold.pc;
               a = cold.a;

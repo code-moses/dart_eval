@@ -641,33 +641,43 @@ abstract final class TypedMachine {
           r = returned;
           continue dispatch;
         case TypedOp.aDivB:
+          frame.pc = pc;
           a = a ~/ b;
           continue dispatch;
         case TypedOp.bDivA:
+          frame.pc = pc;
           b = b ~/ a;
           continue dispatch;
         case TypedOp.aModB:
+          frame.pc = pc;
           a = a % b;
           continue dispatch;
         case TypedOp.bModA:
+          frame.pc = pc;
           b = b % a;
           continue dispatch;
         case TypedOp.aShiftLeftB:
+          frame.pc = pc;
           a = a << b;
           continue dispatch;
         case TypedOp.bShiftLeftA:
+          frame.pc = pc;
           b = b << a;
           continue dispatch;
         case TypedOp.aShiftRightB:
+          frame.pc = pc;
           a = a >> b;
           continue dispatch;
         case TypedOp.bShiftRightA:
+          frame.pc = pc;
           b = b >> a;
           continue dispatch;
         case TypedOp.aUnsignedShiftRightB:
+          frame.pc = pc;
           a = a >>> b;
           continue dispatch;
         case TypedOp.bUnsignedShiftRightA:
+          frame.pc = pc;
           b = b >>> a;
           continue dispatch;
         case TypedOp.aImmediate:
@@ -703,15 +713,19 @@ abstract final class TypedMachine {
           }
           continue dispatch;
         case TypedOp.aFromF:
+          frame.pc = pc;
           a = f.toInt();
           continue dispatch;
         case TypedOp.aFromG:
+          frame.pc = pc;
           a = g.toInt();
           continue dispatch;
         case TypedOp.bFromF:
+          frame.pc = pc;
           b = f.toInt();
           continue dispatch;
         case TypedOp.bFromG:
+          frame.pc = pc;
           b = g.toInt();
           continue dispatch;
         case TypedOp.jump:
@@ -737,11 +751,13 @@ abstract final class TypedMachine {
           frame.objectOutgoing[index] = c;
           continue dispatch;
         case TypedOp.rOverflow:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = (c as List<Object?>)[index];
           continue dispatch;
         case TypedOp.call:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final typeEnvironmentReceiver = frame.pendingTypeEnvironmentReceiver;
@@ -758,6 +774,7 @@ abstract final class TypedMachine {
           pc = frame.function.entry;
           continue dispatch;
         case TypedOp.setCallTypeArguments:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final constant = (runtime!.typedConstant(index) as List).cast<int>();
@@ -769,47 +786,61 @@ abstract final class TypedMachine {
           );
           continue dispatch;
         case TypedOp.eEqRS:
+          frame.pc = pc;
           e = TypedInterop.equals(runtime, r, s);
           continue dispatch;
         case TypedOp.aFromR:
+          frame.pc = pc;
           a = TypedInterop.toInt(r);
           continue dispatch;
         case TypedOp.aNativeFromR:
+          frame.pc = pc;
           a = r as int;
           continue dispatch;
         case TypedOp.fFromR:
+          frame.pc = pc;
           f = TypedInterop.toDouble(r);
           continue dispatch;
         case TypedOp.fNativeFromR:
+          frame.pc = pc;
           f = r as double;
           continue dispatch;
         case TypedOp.eFromR:
+          frame.pc = pc;
           e = TypedInterop.toBool(r);
           continue dispatch;
         case TypedOp.eNativeFromR:
+          frame.pc = pc;
           e = r as bool;
           continue dispatch;
         case TypedOp.rBoxString:
+          frame.pc = pc;
           r = $String(r as String);
           continue dispatch;
         case TypedOp.rUnboxString:
+          frame.pc = pc;
           r = TypedInterop.toStringValue(r);
           continue dispatch;
         case TypedOp.rNewCaptureCell:
+          frame.pc = pc;
           r = TypedCaptureCell(r);
           continue dispatch;
         case TypedOp.rReadCaptureCell:
+          frame.pc = pc;
           r = (r as TypedCaptureCell).value;
           continue dispatch;
         case TypedOp.writeCaptureCellRS:
+          frame.pc = pc;
           (r as TypedCaptureCell).value = s;
           continue dispatch;
         case TypedOp.rLoadCapture:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = frame.captureAt(index);
           continue dispatch;
         case TypedOp.callClosure:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final site = program.closureCalls[index];
@@ -877,6 +908,7 @@ abstract final class TypedMachine {
           }
           continue dispatch;
         case TypedOp.enterTry:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           TypedExceptions.enter(program, frame, index);
@@ -887,9 +919,11 @@ abstract final class TypedMachine {
           pc = TypedExceptions.jump(program, frame, index);
           continue dispatch;
         case TypedOp.resumeCompletion:
+          frame.pc = pc;
           pc = TypedExceptions.resume(frame, pc);
           continue dispatch;
         case TypedOp.eIsTypeR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           e = runtime!.isTypedValueTypeInCallableEnvironment(
@@ -906,46 +940,55 @@ abstract final class TypedMachine {
           r = $TypeImpl(index, runtime);
           continue dispatch;
         case TypedOp.aLoadGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           a = TypedGlobalState.loadInteger(runtime, index);
           continue dispatch;
         case TypedOp.aSetGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           TypedGlobalState.storeInteger(runtime, index, a);
           continue dispatch;
         case TypedOp.fLoadGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           f = TypedGlobalState.loadDouble(runtime, index);
           continue dispatch;
         case TypedOp.fSetGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           TypedGlobalState.storeDouble(runtime, index, f);
           continue dispatch;
         case TypedOp.eLoadGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           e = TypedGlobalState.loadBoolean(runtime, index);
           continue dispatch;
         case TypedOp.eSetGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           TypedGlobalState.storeBoolean(runtime, index, e);
           continue dispatch;
         case TypedOp.rLoadGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = TypedGlobalState.loadObject(runtime, index);
           continue dispatch;
         case TypedOp.rSetGlobal:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           TypedGlobalState.storeObject(runtime, index, r);
           continue dispatch;
         case TypedOp.callMethod:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final args = frame.takeObjectArguments(index);
@@ -963,41 +1006,53 @@ abstract final class TypedMachine {
           c = null;
           continue dispatch;
         case TypedOp.aStringLengthR:
+          frame.pc = pc;
           a = (r as String).length;
           continue dispatch;
         case TypedOp.rStringConcatS:
+          frame.pc = pc;
           r = (r as String) + (s as String);
           continue dispatch;
         case TypedOp.aStringCodeUnitR:
+          frame.pc = pc;
           a = (r as String).codeUnitAt(a);
           continue dispatch;
         case TypedOp.rStringIndexA:
+          frame.pc = pc;
           r = (r as String)[a];
           continue dispatch;
         case TypedOp.rStringSubRAB:
+          frame.pc = pc;
           r = (r as String).substring(a, b);
           continue dispatch;
         case TypedOp.cNewList:
+          frame.pc = pc;
           c = <Object?>[];
           continue dispatch;
         case TypedOp.cNewMap:
+          frame.pc = pc;
           c = TypedCollections.newMap(runtime);
           continue dispatch;
         case TypedOp.cNewConstMap:
+          frame.pc = pc;
           c = TypedCollections.newConstMap(runtime);
           continue dispatch;
         case TypedOp.cNewSet:
+          frame.pc = pc;
           c = TypedCollections.newSet(runtime);
           continue dispatch;
         case TypedOp.cNewConstSet:
+          frame.pc = pc;
           c = TypedCollections.newConstSet(runtime);
           continue dispatch;
         case TypedOp.rMapIndexCS:
+          frame.pc = pc;
           r = c is TypedInstance
               ? TypedInterop.invoke(runtime, c, '[]', 1, s, null)
               : (c as Map<Object?, Object?>)[s];
           continue dispatch;
         case TypedOp.mapSetCSR:
+          frame.pc = pc;
           if (c is TypedInstance) {
             TypedInterop.invoke(runtime, c, '[]=', 2, s, r);
           } else {
@@ -1005,12 +1060,15 @@ abstract final class TypedMachine {
           }
           continue dispatch;
         case TypedOp.setAddCR:
+          frame.pc = pc;
           (c as Set<Object?>).add(r);
           continue dispatch;
         case TypedOp.eSetAddCR:
+          frame.pc = pc;
           e = (c as Set<Object?>).add(r);
           continue dispatch;
         case TypedOp.cNativeElementsC:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           c = index == 0
@@ -1027,6 +1085,7 @@ abstract final class TypedMachine {
               : r is Map;
           continue dispatch;
         case TypedOp.rBoxMap:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final runtimeTypeId = runtime == null
@@ -1044,6 +1103,7 @@ abstract final class TypedMachine {
           );
           continue dispatch;
         case TypedOp.rBoxSet:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final runtimeTypeId = runtime == null
@@ -1061,6 +1121,7 @@ abstract final class TypedMachine {
           );
           continue dispatch;
         case TypedOp.eInternConstR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = runtime == null
@@ -1076,6 +1137,7 @@ abstract final class TypedMachine {
                 );
           continue dispatch;
         case TypedOp.eInternConstS:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = runtime == null
@@ -1091,6 +1153,7 @@ abstract final class TypedMachine {
                 );
           continue dispatch;
         case TypedOp.eInternConstC:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = runtime == null
@@ -1106,21 +1169,27 @@ abstract final class TypedMachine {
                 );
           continue dispatch;
         case TypedOp.aListLengthR:
+          frame.pc = pc;
           a = (r as List).length;
           continue dispatch;
         case TypedOp.rListIndexCA:
+          frame.pc = pc;
           r = (c as List<Object?>)[a];
           continue dispatch;
         case TypedOp.listSetCAR:
+          frame.pc = pc;
           (c as List<Object?>)[a] = r;
           continue dispatch;
         case TypedOp.listAppendCR:
+          frame.pc = pc;
           (c as List<Object?>).add(r);
           continue dispatch;
         case TypedOp.rBoxList:
+          frame.pc = pc;
           r = TypedNativeList.wrap(r as List);
           continue dispatch;
         case TypedOp.rBoxListTyped:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final runtimeTypeId = runtime == null
@@ -1138,6 +1207,7 @@ abstract final class TypedMachine {
           );
           continue dispatch;
         case TypedOp.rCreateClassRA:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final runtimeTypeId = runtime == null
@@ -1157,36 +1227,43 @@ abstract final class TypedMachine {
           );
           continue dispatch;
         case TypedOp.rLoadPropertyR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = TypedInstance.boxField((r as TypedInstance).values[index]);
           continue dispatch;
         case TypedOp.setPropertyRS:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           (r as TypedInstance).values[index] = s;
           continue dispatch;
         case TypedOp.aLoadPropertyR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           a = TypedInstance.intField((r as TypedInstance).values[index]);
           continue dispatch;
         case TypedOp.fLoadPropertyR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           f = TypedInstance.doubleField((r as TypedInstance).values[index]);
           continue dispatch;
         case TypedOp.eLoadPropertyR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           e = TypedInterop.toBool((r as TypedInstance).values[index]);
           continue dispatch;
         case TypedOp.rLoadPropertyStringR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           r = TypedInterop.toStringValue((r as TypedInstance).values[index]);
           continue dispatch;
         case TypedOp.aFieldIncrementRA:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final instance = r as TypedInstance;
@@ -1194,6 +1271,7 @@ abstract final class TypedMachine {
               TypedInstance.intField(instance.values[index]) + 1;
           continue dispatch;
         case TypedOp.aStringCodeUnitFieldsRR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final instance = r as TypedInstance;
@@ -1202,6 +1280,7 @@ abstract final class TypedMachine {
           ).codeUnitAt(TypedInstance.intField(instance.values[index >> 8]));
           continue dispatch;
         case TypedOp.eFieldLessStrLenRR:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final instance = r as TypedInstance;
@@ -1210,21 +1289,25 @@ abstract final class TypedMachine {
               TypedInterop.toStringValue(instance.values[index >> 8]).length;
           continue dispatch;
         case TypedOp.setPropertyRA:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           (r as TypedInstance).values[index] = a;
           continue dispatch;
         case TypedOp.setPropertyRF:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           (r as TypedInstance).values[index] = f;
           continue dispatch;
         case TypedOp.setPropertyRE:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           (r as TypedInstance).values[index] = $bool(e);
           continue dispatch;
         case TypedOp.bufWriteRS:
+          frame.pc = pc;
           (r as $StringBuffer).$value.write(TypedInterop.reify(s));
           continue dispatch;
         case TypedOp.returnNull:
@@ -1239,6 +1322,7 @@ abstract final class TypedMachine {
           c = null;
           continue dispatch;
         case TypedOp.callVirtual:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           final member = TypedDispatch.resolve(
@@ -1288,6 +1372,7 @@ abstract final class TypedMachine {
           }
           continue dispatch;
         case TypedOp.callIndex:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           if (r is TypedNativeList || r is $MappedListView) {
@@ -1350,6 +1435,7 @@ abstract final class TypedMachine {
           }
           continue dispatch;
         case TypedOp.callAppend:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           if (r is TypedNativeList && runtime != null) {
@@ -1509,6 +1595,7 @@ abstract final class TypedMachine {
         case TypedOp.ext:
           switch (256 + code[pc++]) {
             case 263:
+              frame.pc = pc;
               final index = code[pc] | (code[pc + 1] << 8);
               pc += 2;
               final awaitTypeId = runtime == null
@@ -1618,9 +1705,11 @@ abstract final class TypedMachine {
               c = null;
               continue dispatch;
             case 419:
+              frame.pc = pc;
               frame.asyncGenerator!.suspend(r, pc);
               return null;
             case 420:
+              frame.pc = pc;
               frame.asyncGenerator!.delegate(r, pc);
               return null;
             default:
@@ -1635,6 +1724,7 @@ abstract final class TypedMachine {
               cold.s = s;
               cold.c = c;
               cold.frame = frame;
+              frame.pc = pc;
               _dispatchCold(program, cold, runtime);
               pc = cold.pc;
               a = cold.a;
@@ -1648,12 +1738,14 @@ abstract final class TypedMachine {
               continue dispatch;
           }
         case TypedOp.callPlain:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           frame = frame.enterStaticPlain(program, index, pc);
           pc = frame.function.entry;
           continue dispatch;
         case TypedOp.callIndexInt:
+          frame.pc = pc;
           final index = code[pc] | (code[pc + 1] << 8);
           pc += 2;
           if (r is TypedNativeList || r is $MappedListView) {
@@ -1719,6 +1811,7 @@ abstract final class TypedMachine {
           c = <Object?, Object?>{};
           continue dispatch;
         case TypedOp.rStringConcat3SC:
+          frame.pc = pc;
           r = '${r as String}${s as String}${c as String}';
           continue dispatch;
         case TypedOp.rIntToStringA:
