@@ -1057,10 +1057,11 @@ class Runtime {
       );
     } on RuntimeException {
       rethrow;
-    } on WrappedException catch (error) {
-      throw error.exception;
+    } on WrappedException catch (error, trace) {
+      // Hosts see the evaluated code's stack trace, not the interpreter's.
+      Error.throwWithStackTrace(error.exception, trace);
     } catch (error, trace) {
-      throw RuntimeException(this, error, trace);
+      Error.throwWithStackTrace(RuntimeException(this, error, trace), trace);
     }
   }
 

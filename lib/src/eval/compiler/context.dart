@@ -274,6 +274,8 @@ class CompilerContext with ScopeContext {
   final Map<int, String> functionNames = {};
   final Map<int, String> functionDisplayNames = {};
 
+  /// Function names without their library, e.g. `Foo.bar` or `main.inner`.
+  final Map<int, String> functionSourceNames = {};
   final Map<int, MachineFunctionSignature> functionSignatures = {};
   final Map<int, MachineRepresentation> globalRepresentations = {};
   final Set<int> globalsLate = {};
@@ -343,6 +345,7 @@ class CompilerContext with ScopeContext {
     final sourceName =
         displayName ??
         (name.endsWith('()') ? name.substring(0, name.length - 2) : name);
+    functionSourceNames[id] = sourceName;
     functionDisplayNames[id] = '$sourceName (${libraryUri(library)})';
     activeGraph = ControlFlowGraph();
     final root = BasicBlock<Operation>([], label: funcLabel);

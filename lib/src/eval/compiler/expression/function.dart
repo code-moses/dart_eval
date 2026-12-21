@@ -34,6 +34,18 @@ Variable compileFunctionExpression(
   CompilerContext ctx, [
   TypeRef? bound,
 ]) {
+  // Named like the Dart VM names it in stack traces: `main.inner`,
+  // `Foo.bar.<anonymous closure>`.
+  final enclosingName = ctx.currentFunctionId == null
+      ? null
+      : ctx.functionSourceNames[ctx.currentFunctionId!];
+  final parent = e.parent;
+  final localName = parent is FunctionDeclaration
+      ? parent.name.lexeme
+      : '<anonymous closure>';
+  final closureName = enclosingName == null
+      ? localName
+      : '$enclosingName.$localName';
   final outer = NestedFunctionState(ctx);
   final captures = <String, LocalBinding>{};
   final analysis = capturesFor(e);
@@ -101,7 +113,10 @@ Variable compileFunctionExpression(
     ctx.caughtExceptionTargets.clear();
     ctx.finishMethod();
     outer.resumeAfterFlush();
-    fnOffset = ctx.beginFunction('<anonymous closure>');
+    fnOffset = ctx.beginFunction(
+      '<anonymous closure>',
+      displayName: closureName,
+    );
     ctx.withTypeParameters(
       ctx.library,
       TypeParameterOwner(

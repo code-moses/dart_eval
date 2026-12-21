@@ -250,6 +250,7 @@ abstract final class TypedInterop {
     int siteIndex,
     TypedFrame frame,
   ) {
+    TypedFrame.externalCaller = frame;
     final target = _runtime(runtime);
     final site = program.externalCalls[siteIndex];
     if (site.constructorTypeId < 0) {

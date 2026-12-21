@@ -43,6 +43,10 @@ libraries:
         file: sink.dart
       StackTrace:
         file: stack_trace.dart
+        hooks: stack_trace_hooks.dart
+        statics:
+          current:
+            hook: stackTraceCurrent
       StringBuffer:
         file: string_buffer.dart
         mode: both

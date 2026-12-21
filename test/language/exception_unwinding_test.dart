@@ -80,37 +80,25 @@ void main() {
       final traces = (runtime.executeLib(_library, 'main') as String).split(
         '\n---\n',
       );
+      expect(traces.first, contains('firstLeaf ($_library:'), reason: kind);
       expect(
         traces.first,
-        contains('firstLeaf ($_library) (guest)'),
+        isNot(contains('secondLeaf ($_library:')),
         reason: kind,
       );
-      expect(
-        traces.first,
-        isNot(contains('secondLeaf ($_library) (guest)')),
-        reason: kind,
-      );
+      expect(traces.last, contains('secondLeaf ($_library:'), reason: kind);
       expect(
         traces.last,
-        contains('secondLeaf ($_library) (guest)'),
-        reason: kind,
-      );
-      expect(
-        traces.last,
-        isNot(contains('firstLeaf ($_library) (guest)')),
+        isNot(contains('firstLeaf ($_library:')),
         reason: kind,
       );
       for (final trace in traces) {
         expect(
-          trace.split('throughNative ($_library) (guest)'),
+          trace.split('throughNative ($_library:'),
           hasLength(2),
           reason: kind,
         );
-        expect(
-          trace.split('main ($_library) (guest)'),
-          hasLength(2),
-          reason: kind,
-        );
+        expect(trace.split('main ($_library:'), hasLength(2), reason: kind);
       }
     }
   });

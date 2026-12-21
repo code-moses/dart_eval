@@ -286,6 +286,11 @@ class TypedFrame {
   final int depth;
   final int maxCallDepth;
 
+  /// The frame that made the most recent call into host code. A host
+  /// function reads it synchronously to see its evaluated caller, for
+  /// `StackTrace.current`; it is stale at any other time.
+  static TypedFrame? externalCaller;
+
   @pragma('vm:prefer-inline')
   TypedFrame enterStatic(
     TypedProgram program,

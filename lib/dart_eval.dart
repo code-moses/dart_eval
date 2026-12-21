@@ -3,6 +3,9 @@ library;
 
 export 'src/eval/eval.dart';
 export 'src/eval/runtime/runtime.dart' show Runtime;
+export 'src/eval/runtime/eval_stack_trace.dart';
+export 'src/eval/runtime/typed/typed_source_map.dart'
+    show TypedSourceLocation, TypedSourceMap;
 export 'src/eval/runtime/typed/typed.dart';
 export 'src/eval/compiler/compiler.dart';
 export 'src/eval/compiler/program.dart';

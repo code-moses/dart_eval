@@ -565,6 +565,7 @@ void _compileInterfaceNoSuchMethodRequirements(
         ctx.enclosingLibrary = hostLibrary;
         ctx.currentClass = host;
         final functionId = compileMethodDeclaration(stub, ctx, host);
+        ctx.functionSourceNames[functionId] = '$hostName.$name';
         ctx.functionDisplayNames[functionId] =
             '$hostName.$name (${ctx.libraryUri(hostLibrary)})';
       } finally {

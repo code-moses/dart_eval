@@ -54,6 +54,8 @@ import 'package:dart_eval/stdlib/core.dart'
         $StringSink,
         $Enum;
 
+import 'stack_trace_hooks.dart' as hooks;
+
 /// dart_eval wrapper binding for [StackTrace]
 class $StackTrace implements $Instance {
   /// Configure this class for use in a [Runtime]
@@ -138,8 +140,7 @@ class $StackTrace implements $Instance {
 
   /// Wrapper for the [StackTrace.current] getter
   static $Value? $current(Runtime runtime, Object? r, Object? s, Object? c) {
-    final value = StackTrace.current;
-    return $StackTrace.wrap(value);
+    return hooks.stackTraceCurrent(runtime, null, const <$Value?>[]);
   }
 
   final $Instance _superclass;

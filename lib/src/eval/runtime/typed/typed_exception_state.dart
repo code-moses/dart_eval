@@ -6,6 +6,8 @@ import 'package:dart_eval/stdlib/isolate.dart' show $RemoteError;
 import 'package:dart_eval/stdlib/core.dart';
 import 'package:dart_eval/src/eval/runtime/runtime.dart' show WrappedException;
 import 'typed_exception.dart';
+import 'typed_function.dart';
+import '../eval_stack_trace.dart';
 import 'typed_frame.dart';
 import 'typed_interop.dart';
 import 'typed_program.dart';
@@ -13,50 +15,67 @@ import 'typed_async.dart';
 import 'typed_generator.dart';
 import 'typed_instance.dart';
 
-/// Snapshot names before unwinding or reusing the interpreter's cached frames.
-/// Host callbacks can enter another machine root; each root contributes once.
-final class _GuestStackTrace implements StackTrace {
-  _GuestStackTrace(this.names, this.roots, this.hostTrace);
+/// Snapshot frames before unwinding or reusing the interpreter's cached
+/// frames. Host callbacks can enter another machine root; each root
+/// contributes once.
+final class _GuestStackTrace extends EvalStackTrace {
+  _GuestStackTrace(super.segments, super.hostTrace, this.roots);
 
   static final _rootIds = Expando<Object>();
-  final List<String> names;
   final List<Object> roots;
-  final StackTrace hostTrace;
 
   static StackTrace capture(TypedFrame frame, StackTrace trace) {
     var root = frame;
-    final names = <String>[];
+    TypedFrame? callee;
+    final frames = <EvalStackFrame>[];
     while (true) {
-      final name = root.function.debugName;
-      if (name != null) names.add(name);
+      final function = root.function;
+      final name = function.debugName;
+      if (name != null) {
+        // A caller is at its call site; the innermost frame at its last
+        // instruction that may throw.
+        final pc = callee != null && callee.returnPc > 0
+            ? callee.returnPc
+            : root.pc;
+        frames.add(_frame(function, name, pc));
+      }
       final parent = root.parent;
       if (parent == null) break;
+      callee = root;
       root = parent;
     }
-    if (names.isEmpty) return trace;
+    if (frames.isEmpty) return trace;
     final id = _rootIds[root] ??= Object();
     if (trace is _GuestStackTrace) {
       if (trace.roots.contains(id)) return trace;
       return _GuestStackTrace(
-        List.unmodifiable([...trace.names, ...names]),
-        List.unmodifiable([...trace.roots, id]),
+        [...trace.segments, frames],
         trace.hostTrace,
+        List.unmodifiable([...trace.roots, id]),
       );
     }
-    return _GuestStackTrace(
-      List.unmodifiable(names),
-      List.unmodifiable([id]),
-      trace,
-    );
+    return _GuestStackTrace([frames], trace, List.unmodifiable([id]));
   }
 
-  late final String _text = [
-    for (var i = 0; i < names.length; i++) '#$i      ${names[i]} (guest)',
-    hostTrace.toString(),
-  ].join('\n');
-
-  @override
-  String toString() => _text;
+  /// [pc] is just past an instruction's opcode, so `pc - 1` lies inside it.
+  static EvalStackFrame _frame(TypedFunction function, String name, int pc) {
+    String? library;
+    if (name.endsWith(')')) {
+      final open = name.lastIndexOf(' (');
+      if (open > 0) {
+        library = name.substring(open + 2, name.length - 1);
+        name = name.substring(0, open);
+      }
+    }
+    final location = pc > 0 ? function.sourceMap.lookup(pc - 1) : null;
+    return EvalStackFrame(
+      name,
+      library: library,
+      uri: location?.uri,
+      line: location?.line,
+      column: location?.column,
+    );
+  }
 }
 
 final class _Handler {
@@ -215,6 +234,14 @@ final class TypedExceptionTransfer {
 
 abstract final class TypedExceptions {
   static final _suppliedTraces = Expando<bool>('supplied stack trace');
+
+  /// `StackTrace.current` called from evaluated code: the frames of the
+  /// current entry into evaluated code, followed by the host trace.
+  static StackTrace currentTrace() {
+    final trace = StackTrace.current;
+    final caller = TypedFrame.externalCaller;
+    return caller == null ? trace : _GuestStackTrace.capture(caller, trace);
+  }
 
   /// User-supplied traces retain their exact text and identity across rethrows.
   static StackTrace preserveTrace(StackTrace trace) {
