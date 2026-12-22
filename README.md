@@ -19,7 +19,7 @@
 >   `<host code>`. The trace reaches `catch (e, s)` in guest code, `StackTrace.current`,
 >   and the host that called `executeLib`.
 >
-> **Opt-in lenient casts** (both off by default, keeping standard Dart semantics)
+> **Opt-in lenient casts** (all off by default, keeping standard Dart semantics)
 > - `Compiler.softNullableCasts`: a failed cast to a *nullable* type (`value as T?`)
 >   evaluates to null instead of throwing, composing with `??` and `?.`. Casts to
 >   non-nullable types stay strict.
@@ -33,12 +33,23 @@
 >   a null value throws a TypeError at that point. For scripts written against the lenient
 >   0.8 compiler. Unlike 0.8, a null never flows silently into a non-nullable variable.
 >
+> **Fixes**
+> - `await` on a bridge call declared to return a nullable future (`Future<T>?`) awaits
+>   the returned future instead of evaluating to the future itself, and `is Future<T>`
+>   holds for it: the runtime type of a returned future no longer keeps the declared
+>   top-level nullability.
+> - Collections wrapped by `Runtime.wrap(value, recursive: true)` accept null values, so
+>   scripts can write `map[key] = null`, `list.add(null)`, `addAll` or `putIfAbsent`
+>   with null into host data, as into their own `List<dynamic>` and `Map<..., dynamic>`.
+>
 > **Tests**: [stack_trace_test.dart](test/language/stack_trace_test.dart),
 > [soft_casts_test.dart](test/language/soft_casts_test.dart),
 > [soft_null_safety_test.dart](test/language/soft_null_safety_test.dart),
 > [dart_semantics_test.dart](test/language/dart_semantics_test.dart) (edge cases checked
-> against the Dart VM) and [plugin_globals_test.dart](test/interop/plugin_globals_test.dart)
-> (host globals through an `EvalPlugin` with cached bytecode).
+> against the Dart VM), [plugin_globals_test.dart](test/interop/plugin_globals_test.dart)
+> (host globals through an `EvalPlugin` with cached bytecode),
+> [nullable_future_return_test.dart](test/interop/nullable_future_return_test.dart) and
+> [wrapped_collection_null_test.dart](test/interop/wrapped_collection_null_test.dart).
 
 `dart_eval` is an extensible bytecode compiler and interpreter for the Dart language, 
 written in Dart, enabling dynamic execution and codepush for Flutter and Dart AOT.
