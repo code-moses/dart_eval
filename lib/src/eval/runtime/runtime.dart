@@ -355,7 +355,7 @@ class Runtime {
     if (value is List) {
       return recursive
           ? $List.wrap(
-              value.map((v) => wrap(v, recursive: true)).toList(),
+              value.map<$Value?>((v) => wrap(v, recursive: true)).toList(),
               runtimeTypeId: _wrappedCollectionType(CoreTypes.list, [
                 CoreTypes.dynamic,
               ]),
@@ -365,7 +365,7 @@ class Runtime {
     } else if (value is Map) {
       return recursive
           ? $Map.wrap(
-              value.map(
+              value.map<$Value, $Value?>(
                 (key, value) => MapEntry(
                   wrap(key, recursive: true),
                   wrap(value, recursive: true),
