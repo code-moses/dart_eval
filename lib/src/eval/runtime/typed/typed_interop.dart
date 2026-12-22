@@ -318,7 +318,12 @@ abstract final class TypedInterop {
       callableTypeArguments: frame.effectiveTypeArguments,
       typeEnvironment: frame.typeEnvironment,
     );
-    return $Future.wrap(result.$value, runtimeTypeId: type, runtime: runtime);
+    // The declared type may be `Future<T>?`; a present future is not null.
+    return $Future.wrap(
+      result.$value,
+      runtimeTypeId: runtime.nonNullableRuntimeType(type),
+      runtime: runtime,
+    );
   }
 
   /// Materialize a `first`/`rest` register pair as a positional vector.
